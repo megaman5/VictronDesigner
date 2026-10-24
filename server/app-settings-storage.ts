@@ -5,8 +5,11 @@ import { eq } from "drizzle-orm";
 // Fallback when the ai_model setting is absent (a fresh database). Kept in
 // step with the configured default so a new deployment does not quietly run
 // the model the benchmarks rejected - gpt-5.4 scored 65.6 with a 58% pass
-// rate against this one's 92.0 / 100%.
-export const DEFAULT_AI_MODEL = "gemini-3.8-flash";
+// rate against gemini-3.8-flash's 92.0 / 100%. gemini-4-argon took over on
+// 2026-10-24: on core-designs it finished 9/10 full designs (flash 7/10) in
+// ~101s median (flash ~158s) at ~$0.05 each (flash ~$0.07). flash stays the
+// backup model, so a primary failure falls to a different model.
+export const DEFAULT_AI_MODEL = "gemini-4-argon";
 export const DEFAULT_WIRE_ROUTING_STYLE = "orthogonal";
 export const WIRE_ROUTING_STYLE_VALUES = ["orthogonal", "rounded", "curved", "straight"];
 

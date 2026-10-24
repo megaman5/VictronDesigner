@@ -5,6 +5,7 @@ import { getSuite, type BenchmarkCase, type BenchmarkSuite } from "./cases";
 import { getSkill, type Skill } from "../skills";
 import { resolveTarget, type ProviderCredentials, type ProviderId } from "../providers";
 import { estimateCostUsd } from "../pricing";
+import { AI_COMPLETION_TIMEOUT_MS } from "../fallback";
 import { validateDesign } from "../../design-validator";
 import { normalizeAIDesign } from "../../ai-design-normalizer";
 import { judgeDesign, type JudgePanelResult } from "./judge";
@@ -283,7 +284,9 @@ async function runCase(args: {
           seed: args.seed,
           maxOutputTokens: args.maxOutputTokens ?? 32000,
           reasoningEffort: args.reasoningEffort,
-          signal: args.signal ? AbortSignal.any([args.signal, AbortSignal.timeout(90_000)]) : AbortSignal.timeout(90_000),
+          // Same limit production gives a whole-design call, so a benchmark never fails
+          // an answer the live site would have accepted.
+          signal: args.signal ? AbortSignal.any([args.signal, AbortSignal.timeout(AI_COMPLETION_TIMEOUT_MS)]) : AbortSignal.timeout(AI_COMPLETION_TIMEOUT_MS),
           messages: [
             { role: "system", content: skill.buildSystemPrompt(ctx) },
             { role: "user", content: skill.buildUserPrompt(testCase.prompt, ctx) },

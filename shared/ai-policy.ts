@@ -25,7 +25,7 @@ export function wirePreflight(components: any[], requirements?: DesignRequiremen
     if (['dc-load', 'ac-load'].includes(component.type) && !positive(p.watts ?? p.power) && !positive(p.amps)) field = 'watts';
     if (component.type === 'mppt' && !positive(p.maxCurrent)) field = 'maxCurrent';
     if (['inverter', 'multiplus', 'quattro', 'phoenix-inverter'].includes(component.type) && !components.some(c => c.type === 'ac-load') && !positive(p.dcInputAmps) && !positive(p.dcInputWatts) && !ratedContinuousWatts(component)) field = 'dcInputAmps';
-    if (field) blockers.push({ kind: 'missing-specification', message: field === 'dcInputAmps' ? `Add the intended AC loads or set the reviewed DC input sizing current for ${component.name ?? component.id} in Properties. or set its VA rating, so its cables can be sized.` : `Set ${field} for ${component.name ?? component.id} in Properties before AI Wire.`, componentIds: [component.id], field });
+    if (field) blockers.push({ kind: 'missing-specification', message: field === 'dcInputAmps' ? `Add the intended AC loads, or set the VA rating or DC input sizing current for ${component.name ?? component.id} in Properties, so its cables can be sized.` : `Set ${field} for ${component.name ?? component.id} in Properties before AI Wire.`, componentIds: [component.id], field });
   }
   return blockers;
 }

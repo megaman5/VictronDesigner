@@ -674,6 +674,12 @@ Required for full functionality:
 
 ## Recent Changes
 
+**Production model is now gemini-4-argon** (Oct 24) - on core-designs at the
+production 180s limit it finished 9/10 full designs (flash 7/10), median
+~101s vs ~158s, ~$0.05 vs ~$0.07 each. Flash's finished designs scored higher
+on the validator (98 vs 81, partly checker false alarms on Argon's Cyrix and
+Orion wiring); judge 62 vs 58. gemini-3.8-flash stays the backup model.
+
 **Fixes from a pass over a week of AI logs** (Oct 21) - every AI design from
 the last 7 days was re-reviewed with the current checker (wire-components logs
 keep the canvas in `response.attemptContext.inputSnapshot.existingDesign`).
