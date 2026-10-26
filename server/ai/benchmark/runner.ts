@@ -1,3 +1,4 @@
+import { AI_REPAIR_MODE, applyDesignEdits, editRepairRequest, isEditReply, parseRepairReply, rejectedEditsFeedback, type EditOutcome, type RepairMode } from "../design-edits";
 import { annotateCandidate, createRequirementContext, preserveRepairEquipment, repairFeedback, requirementFeedback } from "../requirements";
 import { candidateDecision, prefersAICandidate, AICorrectionTracker, wirePreflight, AI_POLICY_VERSION } from "../../../shared/ai-policy";
 import { ELECTRICAL_ENGINE_VERSION } from "../../../shared/electrical-analysis";
@@ -39,6 +40,8 @@ export interface RunOptions {
   iterations?: number;
   /** Stop iterating once a design reaches this score. */
   targetScore?: number;
+  /** How repair passes answer: an edit list (production) or a whole new design. */
+  repairMode?: RepairMode;
   temperature?: number;
   seed?: number;
   credentials?: ProviderCredentials | null;
@@ -167,6 +170,7 @@ export async function runBenchmark(opts: RunOptions): Promise<RunSummary> {
         repeat,
         iterations: Math.min(6, Math.max(1, Math.floor(opts.iterations ?? 1))),
         targetScore: opts.targetScore ?? 70,
+        repairMode: opts.repairMode ?? AI_REPAIR_MODE,
         temperature: opts.temperature,
         seed: opts.seed,
         maxOutputTokens: opts.maxOutputTokens,
@@ -205,6 +209,7 @@ async function runCase(args: {
   repeat: number;
   iterations: number;
   targetScore: number;
+  repairMode: RepairMode;
   temperature?: number;
   seed?: number;
   maxOutputTokens?: number;
@@ -246,6 +251,8 @@ async function runCase(args: {
     let inputTokens = 0;
     let outputTokens = 0;
     let feedback: string | undefined;
+    let editFeedback = "";
+    let lastPassNote = "";
     const scorePath: number[] = [];
     let best: {
       score: number;
@@ -257,7 +264,7 @@ async function runCase(args: {
     const tracker = new AICorrectionTracker();
     const context = createRequirementContext({ prompt: testCase.prompt, systemVoltage: testCase.systemVoltage, requirements: testCase.requirements, components: testCase.existingComponents, wires: testCase.existingWires });
     const diagnostics: any[] = [];
-    base.provenance = { policyVersion: AI_POLICY_VERSION, analysisVersion: ELECTRICAL_ENGINE_VERSION, inputHash: context.inputHash, settings: { reasoningEffort: args.reasoningEffort ?? "default", maxOutputTokens: args.maxOutputTokens ?? 32000, iterations: args.iterations } };
+    base.provenance = { policyVersion: AI_POLICY_VERSION, analysisVersion: ELECTRICAL_ENGINE_VERSION, inputHash: context.inputHash, settings: { reasoningEffort: args.reasoningEffort ?? "default", maxOutputTokens: args.maxOutputTokens ?? 32000, iterations: args.iterations, repairMode: args.repairMode } };
     if (testCase.existingComponents) {
       const blockers = wirePreflight(testCase.existingComponents, context.requirements);
       if (blockers.length) return { ...base, durationMs: Date.now() - started, stopReason: "preflight-blocked", errorMessage: blockers.map(b => b.message).join(" "), diagnostics: blockers };
@@ -267,6 +274,9 @@ async function runCase(args: {
       if (args.signal?.aborted) throw new Error("Benchmark aborted");
       used = pass; base.iterationsUsed = used;
       const passStarted = Date.now();
+      // Edit-mode repairs, as production does; wiring cases keep whole replies
+      // because their skill answers with wires only.
+      const useEdits = args.repairMode === "edits" && !testCase.existingComponents;
 
       const ctx = {
         systemVoltage: testCase.systemVoltage,
@@ -289,7 +299,7 @@ async function runCase(args: {
           signal: args.signal ? AbortSignal.any([args.signal, AbortSignal.timeout(AI_COMPLETION_TIMEOUT_MS)]) : AbortSignal.timeout(AI_COMPLETION_TIMEOUT_MS),
           messages: [
             { role: "system", content: skill.buildSystemPrompt(ctx) },
-            { role: "user", content: skill.buildUserPrompt(testCase.prompt, ctx) },
+            { role: "user", content: useEdits && best ? editRepairRequest(testCase.prompt, best.design, `${editFeedback}${requirementFeedback(context, best.design)}${lastPassNote}`) : skill.buildUserPrompt(testCase.prompt, ctx) },
           ],
         },
         target.credentials
@@ -300,7 +310,17 @@ async function runCase(args: {
       outputTokens += response.usage.outputTokens;
       base.inputTokens = inputTokens; base.outputTokens = outputTokens; base.costUsd = estimateCostUsd(args.model, { inputTokens, outputTokens });
 
-      const parsed = extractJson(response.text);
+      const reply = useEdits && best ? parseRepairReply(response.text) : null;
+      let editOutcome: EditOutcome | undefined;
+      let parsed: any;
+      if (isEditReply(reply)) {
+        const edited = applyDesignEdits(best!.design, reply.edits);
+        editOutcome = edited.outcome;
+        parsed = edited.design;
+      } else {
+        parsed = extractJson(response.text);
+        if (useEdits && best) editOutcome = { kind: "start-over", applied: [], rejected: [], reason: reply?.reason };
+      }
       // A wiring skill returns wires only - the components are the fixed input
       const rawComponents = testCase.existingComponents ?? (Array.isArray(parsed.components) && parsed.components.length
         ? parsed.components
@@ -310,7 +330,7 @@ async function runCase(args: {
       );
 
       const repairCandidate = { components: rawComponents, wires: rawWires };
-      preserveRepairEquipment(repairCandidate, best?.design, testCase.existingComponents ?? []);
+      if (!editOutcome) preserveRepairEquipment(repairCandidate, best?.design, testCase.existingComponents ?? []);
       // Same repair pass production uses, so scores reflect what a user gets.
       const normalized = normalizeAIDesign(repairCandidate.components, repairCandidate.wires, testCase.systemVoltage, { existingWires: testCase.existingWires ?? [] });
       const design: any = { components: normalized.components, wires: normalized.wires };
@@ -326,11 +346,16 @@ async function runCase(args: {
       const failedExpectations = testCase.expectations.map(e => e.check(design)).filter(Boolean);
       const decision = candidateDecision(design, args.targetScore);
       const progress = tracker.observe(design);
-      diagnostics.push({ pass, durationMs: Date.now() - passStarted, servedModel: response.servedModel, finishReason: (response.raw as any)?.choices?.[0]?.finish_reason ?? (response.raw as any)?.candidates?.[0]?.finishReason, usage: response.usage, runStatus: design.runStatus, continuationReasons: decision.continuationReasons, failedExpectations });
+      diagnostics.push({ pass, edits: editOutcome, durationMs: Date.now() - passStarted, servedModel: response.servedModel, finishReason: (response.raw as any)?.choices?.[0]?.finish_reason ?? (response.raw as any)?.candidates?.[0]?.finishReason, usage: response.usage, runStatus: design.runStatus, continuationReasons: decision.continuationReasons, failedExpectations });
       base.diagnostics = diagnostics;
       if (design.runStatus.electricalCheck === 'passed' && design.requirementCheck.complete && !failedExpectations.length && base.firstAcceptableDurationMs == null) base.firstAcceptableDurationMs = Date.now() - started;
       scorePath.push(validation.score); base.scorePath = [...scorePath];
-      if (!best || prefersAICandidate(design, best.design)) {
+      const previousErrors = best?.validation.issues.filter((i: any) => i.severity === "error").length;
+      const kept = !best || prefersAICandidate(design, best.design);
+      lastPassNote = rejectedEditsFeedback(editOutcome) + (editOutcome && !kept
+        ? `\n\nYOUR LAST ${editOutcome.kind === "start-over" ? "REWRITE" : "EDITS"} WERE DISCARDED: the result was not better (errors ${previousErrors} -> ${validation.issues.filter((i: any) => i.severity === "error").length}). Edit the previous design below again, differently.`
+        : "");
+      if (kept) {
         best = {
           score: validation.score,
           design: design as any,
@@ -342,7 +367,8 @@ async function runCase(args: {
       if (decision.stop || progress.stop) { base.stopReason = progress.stop ? progress.reason : decision.reason; break; }
       base.stopReason = "iteration-budget";
 
-      feedback = `Previous best design: ${JSON.stringify(best.design)}${repairFeedback(best.design)}\nUnmet fixture expectations: ${failedExpectations.join("; ")}`;
+      feedback = `Previous best design: ${JSON.stringify(best!.design)}${repairFeedback(best!.design)}\nUnmet fixture expectations: ${failedExpectations.join("; ")}`;
+      editFeedback = `${repairFeedback(best!.design)}\nUnmet fixture expectations: ${failedExpectations.join("; ") || "none"}`;
     }
 
     if (!best) throw new Error("No design produced");

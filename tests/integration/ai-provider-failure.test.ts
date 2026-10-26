@@ -131,6 +131,17 @@ describe("Production AI endpoints during a billing outage", () => {
     expect(text).toContain('"finalIteration":1'); expect(text).not.toContain('"broken"');
     expect(mocks.create).toHaveBeenCalledTimes(2);
   });
+  it("shows the AI the design already on the canvas when asked to change it", async () => {
+    mocks.create.mockImplementation(async () => (async function* () {
+      yield { choices: [{ delta: { content: JSON.stringify(design) } }] };
+    })());
+    await post("/api/ai-generate-system-stream", { prompt: "Add a SmartShunt", existingDesign: design, maxIterations: 1 });
+    const first = mocks.create.mock.calls[0][0].messages[1].content;
+    const text = typeof first === "string" ? first : first.find((part: any) => part.type === "text").text;
+    expect(text).toContain("Add a SmartShunt");
+    expect(text).toContain("Current design on the user's canvas");
+    expect(text).toContain('"id":"fuse-1"');
+  });
   it("recovers the streaming endpoint after an SDK provider timeout", async () => {
     enableFallback();
     mocks.create.mockRejectedValueOnce(Object.assign(new APIUserAbortError({

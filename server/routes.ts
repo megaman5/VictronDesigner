@@ -29,6 +29,8 @@ import { passport, isAdmin, isAuthenticated, type AuthUser } from "./auth";
 import { handleOAuthCallbackError, oauthReturnPath } from "./oauth-callback";
 import { checkQuota } from "./ai/usage-limits";
 import { buildIterationUserMessage } from "./ai/schematic-image";
+import { referenceImageUnsupported, withReferenceImage } from "./ai/reference-image";
+import { AI_REPAIR_MODE, CANVAS_DESIGN_HEADING, applyDesignEdits, canvasRewriteRequest, editRepairRequest, isEditReply, parseRepairReply, rejectedEditsFeedback, summarizeEdits, type EditOutcome } from "./ai/design-edits";
 
 function recordFallbackFailure(req: Request, action: string, event: FallbackEvent) {
   void notifyAIFailure({ action, model: event.primaryModel, errorMessage: event.reason })
@@ -505,7 +507,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const preflight = wirePreflight(components, requirementContext.requirements);
-      if (preflight.length) {
+      // "Wire anyway": the user saw these and chose to go ahead. Keep them in
+      // the log so a poor result can be traced back to the missing items.
+      if (preflight.length && req.body.skipPreflight === true) {
+        Object.assign(requirementContext, { skippedPreflight: preflight.map(issue => issue.message) });
+      } else if (preflight.length) {
         const candidate = annotateCandidate({ components, wires, validation: validateDesign(components, wires, systemVoltage) }, requirementContext);
         const result = { ...candidate, preflight, iterations: 0, stopReason: "preflight-blocked", description: "Review the required equipment and specifications before AI Wire. No AI request was made." };
         await observabilityStorage.logAIRequest({ visitorId, userId: user?.id, userEmail: user?.email, ip: clientIP, action: "wire-components", prompt: `Wire ${components.length} components`, systemVoltage, success: false, durationMs: Date.now() - startTime, iterations: 0, errorMessage: preflight.map(issue => issue.message).join(" "), response: { ...result, attemptContext: requirementContext } });
@@ -1007,9 +1013,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         existingDesign // Optional: { components, wires } for iteration mode
       } = req.body;
 
-      if (!prompt) {
+      const referenceImage = requirementContext.referenceImage;
+      if (!prompt && !referenceImage) {
         return res.status(400).json({ error: "Prompt is required" });
       }
+      const imageUnsupported = referenceImage ? referenceImageUnsupported(aiModel) : null;
+      if (imageUnsupported) return res.status(400).json({ error: imageUnsupported, field: "referenceImage" });
+      const request = prompt || "Build the system shown in the attached picture.";
 
       console.log(`[SSE] Starting generation: ${runBudget.maxIterations} iterations, min score ${minQualityScore}`);
 
@@ -1052,6 +1062,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Store full messages at the start for observability
       let fullSystemMessage = "";
       let fullUserMessage = "";
+      // Edit-mode repair state: what the last pass's edits did, and a note
+      // for the next pass when they were skipped or made things worse.
+      let lastPassNote = "";
+      // A change to a design already on the canvas starts from that design.
+      // (Dropped by the Aug 20 skills move: 27 such requests never saw it.)
+      const canvasDesign = existingDesign?.components?.length ? { components: existingDesign.components, wires: existingDesign.wires ?? [] } : null;
 
       console.log(`[SSE] Starting iteration loop: ${maxIterations} iterations`);
 
@@ -1067,9 +1083,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         const systemMessage = systemDesignSkill.buildSystemPrompt({ systemVoltage });
 
-        const userMessage = bestDesign
-          ? `${prompt}\n\nPrevious best design:\n${JSON.stringify({ components: bestDesign.components, wires: bestDesign.wires })}${feedbackContext}\n\nReturn a corrected COMPLETE design that addresses this feedback and preserves the original requirements.`
-          : prompt;
+        // What an edit reply is applied to: the best design so far, or on the
+        // first pass of a change, the canvas. Null in whole-rewrite mode.
+        const editBase = AI_REPAIR_MODE === "edits" ? bestDesign ?? canvasDesign : null;
+        const userMessage = editBase && bestDesign
+          ? editRepairRequest(request, bestDesign, feedbackContext + lastPassNote)
+          : editBase
+          ? editRepairRequest(request, editBase, "", CANVAS_DESIGN_HEADING)
+          : !bestDesign && canvasDesign
+          ? canvasRewriteRequest(request, canvasDesign)
+          : bestDesign
+          ? `${request}\n\nPrevious best design:\n${JSON.stringify({ components: bestDesign.components, wires: bestDesign.wires })}${feedbackContext}\n\nReturn a corrected COMPLETE design that addresses this feedback and preserves the original requirements.`
+          : request;
 
         // Store full messages for observability (update on each iteration)
         fullSystemMessage = systemMessage;
@@ -1083,7 +1108,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
 
         // From the second round on, show the model what it just built.
-        const userContent = buildIterationUserMessage(userMessage + requirementFeedback(requirementContext, bestDesign), bestDesign, aiModel);
+        const userContent = withReferenceImage(buildIterationUserMessage(userMessage + requirementFeedback(requirementContext, bestDesign), bestDesign ?? canvasDesign, aiModel), referenceImage);
         if (Array.isArray(userContent)) {
           sendEvent('ai-layout-image', { iteration: iteration + 1 });
         }
@@ -1179,8 +1204,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
 
         let response: AISystemResponse;
+        let editOutcome: EditOutcome | undefined;
         try {
-          response = parseAIDesign(content);
+          const reply = editBase ? parseRepairReply(content) : null;
+          if (editBase && isEditReply(reply)) {
+            const edited = applyDesignEdits(editBase, reply.edits);
+            editOutcome = edited.outcome;
+            response = { ...edited.design, description: reply.description ?? bestDesign?.description, recommendations: bestDesign?.recommendations } as any;
+          } else {
+            response = parseAIDesign(content);
+            if (editBase) editOutcome = { kind: "start-over", applied: [], rejected: [], reason: reply?.reason };
+          }
         } catch (err: any) {
           console.error(`[SSE] Iteration ${iteration + 1}: Failed to parse AI response - AI returned: ${content.substring(0, 500)}...`);
           iterationHistory.push({ iteration: iteration + 1, durationMs: Date.now() - iterationStartedAt, error: err.message, model: aiModel });
@@ -1219,7 +1253,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Repair the two things the model reliably gets wrong - invented
         // terminal ids and guessed wire gauges - before scoring the design.
         // Both are computable, so spending iterations on them is wasted.
-        preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges);
+        // An edit list already leaves untouched parts alone, and starting over
+        // is a deliberate rewrite, so only whole-design repairs are pinned.
+        if (!editOutcome) preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges);
         const normalized = normalizeAIDesign(response.components, (response.wires || []).map((wire: any, index: number) => ({ ...wire, id: wire.id || `wire-${index}-${wire.fromComponentId}-${wire.toComponentId}-${wire.polarity}` })), systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges });
         if (normalized.repairs.length > 0) {
           console.log(`[AI] Normalized design: ${normalized.repairs.length} repair(s)`);
@@ -1267,6 +1303,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           validationIssues: validation.issues,
           requirementCheck: (response as any).requirementCheck,
           repairScope: bestDesign?.validation?.issues.flatMap((issue: any) => issue.componentIds || []) || [],
+          edits: editOutcome,
           iteration: iteration + 1,
           score: validation.score,
           errorCount: validation.issues.filter(i => i.severity === 'error').length,
@@ -1293,7 +1330,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (decision.stop) correctionStopReason = decision.reason;
 
         // Update best design if this is better, or if we don't have one yet
-        if (prefersAICandidate(response, bestDesign)) {
+        const previousErrors = bestDesign?.validation?.issues.filter((i: any) => i.severity === 'error').length;
+        const kept = prefersAICandidate(response, bestDesign);
+        lastPassNote = rejectedEditsFeedback(editOutcome) + (editOutcome && !kept
+          ? `\n\nYOUR LAST ${editOutcome.kind === "start-over" ? "REWRITE" : "EDITS"} WERE DISCARDED: the result was not better (errors ${previousErrors} -> ${validation.issues.filter(i => i.severity === 'error').length}). Edit the previous design below again, differently.`
+          : "");
+        if (kept) {
           bestScore = validation.score;
           bestDesign = {
             ...response,
@@ -1310,7 +1352,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           score: validation.score,
           errorCount: validation.issues.filter(i => i.severity === 'error').length,
           warningCount: validation.issues.filter(i => i.severity === 'warning').length,
-          isBest: validation.score === bestScore
+          isBest: validation.score === bestScore,
+          editSummary: editOutcome ? summarizeEdits(editOutcome) : undefined,
+          // Edit replies are not a design, so the live draft shows the
+          // checked result between passes instead of the streamed text.
+          draft: { components: response.components.map((c: any) => ({ id: c.id, type: c.type, name: c.name, x: c.x, y: c.y })), wires: response.wires.map((w: any) => ({ fromComponentId: w.fromComponentId, toComponentId: w.toComponentId, polarity: w.polarity })) },
         });
 
         if (stoppedForRepeatedCandidate) break;

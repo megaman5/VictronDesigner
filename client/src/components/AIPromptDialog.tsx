@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Sparkles } from "lucide-react";
+import { ImagePlus, Sparkles, X } from "lucide-react";
 import { AIGenerationProgress, type AIGenerationProgressState } from "@/components/AIGenerationProgress";
 import {
   Dialog,
@@ -19,7 +19,7 @@ interface AIPromptDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Cancels a running generation. Closing the dialog only hides it. */
   onStop?: () => void;
-  onGenerate?: (prompt: string, requirements?: DesignRequirements) => void;
+  onGenerate?: (prompt: string, requirements?: DesignRequirements, referenceImage?: string) => void;
   systemVoltage?: number;
   existingComponents?: Array<{ id: string; name: string; type: string }>;
   isGenerating?: boolean;
@@ -28,8 +28,46 @@ interface AIPromptDialogProps {
   existingComponentsCount?: number; // Number of components in current design
 }
 
+// Pictures are shrunk before upload: a phone photo can be 5-10 MB, and the
+// model reads labels and wiring just as well at this size.
+const MAX_PICTURE_SIDE = 1600;
+
+async function shrinkPicture(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, MAX_PICTURE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#fff"; // transparent PNGs would turn black as JPEG
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.9);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export function AIPromptDialog({ open, onOpenChange, onStop, onGenerate, systemVoltage = 12, existingComponents = [], isGenerating = false, iterationProgress, isIterating = false, existingComponentsCount = 0 }: AIPromptDialogProps) {
   const [prompt, setPrompt] = useState("");
+  const [picture, setPicture] = useState<string | null>(null);
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const addPicture = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) { setPictureError("That file is not a picture."); return; }
+    try {
+      setPicture(await shrinkPicture(file));
+      setPictureError(null);
+    } catch {
+      setPictureError("Could not read that picture. Try a PNG or JPEG.");
+    }
+  };
+  // A picture only makes sense for a new design; when iterating it is ignored.
+  const sentPicture = isIterating ? undefined : picture ?? undefined;
   const [solarWatts, setSolarWatts] = useState('');
   const [batteryAh, setBatteryAh] = useState('');
   const [fromId, setFromId] = useState('');
@@ -37,16 +75,17 @@ export function AIPromptDialog({ open, onOpenChange, onStop, onGenerate, systemV
   const [conductors, setConductors] = useState('1');
   const [polarity, setPolarity] = useState('positive');
   const handleGenerate = () => {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() && !sentPicture) return;
     if (solarWatts || batteryAh || (fromId && toId)) {
       const requirements = extractDesignRequirements(prompt, systemVoltage);
       if (Number(solarWatts) > 0) requirements.aggregates = [...(requirements.aggregates ?? []).filter(a => a.type !== 'solar-panel'), { id: 'aggregate.solar-power', type: 'solar-panel', property: 'watts', minimum: Number(solarWatts) }];
       if (Number(batteryAh) > 0) requirements.aggregates = [...(requirements.aggregates ?? []).filter(a => a.type !== 'battery'), { id: 'aggregate.battery-capacity', type: 'battery', property: 'capacity', minimum: Number(batteryAh) }];
       if (fromId && toId && fromId !== toId) requirements.connections.push({ id: 'connection.reviewed', fromComponentId: fromId, toComponentId: toId, polarity, minimumWires: Math.min(20, Math.max(1, Number(conductors) || 1)), origin: 'explicit' });
-      onGenerate?.(prompt, requirements);
+      onGenerate?.(prompt, requirements, sentPicture);
       return;
     }
-    onGenerate?.(prompt);
+    if (sentPicture) onGenerate?.(prompt, undefined, sentPicture);
+    else onGenerate?.(prompt);
   };
 
   const examplePrompts = isIterating ? [
@@ -92,11 +131,36 @@ export function AIPromptDialog({ open, onOpenChange, onStop, onGenerate, systemV
                 placeholder="Example: Design a 5kW solar system for an RV with 12V battery bank, MPPT controller, and shore power connection..."
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
+                onPaste={(e) => {
+                  const file = Array.from(e.clipboardData.files).find(f => f.type.startsWith("image/"));
+                  if (file && !isIterating) { e.preventDefault(); void addPicture(file); }
+                }}
                 className="min-h-32 resize-none"
                 data-testid="input-ai-prompt"
               />
               <p className="text-sm text-muted-foreground">Include the equipment, quantities, power needs, and connections you want in your design.</p>
             </div>
+
+            {!isIterating && (
+              <div className="space-y-2">
+                <Label>Start from a picture (optional)</Label>
+                {picture ? (
+                  <div className="relative inline-block">
+                    <img src={picture} alt="Picture to build from" className="max-h-48 rounded border" data-testid="img-ai-picture" />
+                    <Button size="icon" variant="secondary" className="absolute right-1 top-1 h-7 w-7" onClick={() => setPicture(null)} aria-label="Remove picture" data-testid="button-remove-ai-picture">
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ) : (
+                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-dashed p-3 text-sm text-muted-foreground hover-elevate">
+                    <ImagePlus className="h-4 w-4" />
+                    Upload or paste a wiring diagram, sketch or photo. The AI rebuilds it as a design.
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" data-testid="input-ai-picture" onChange={(e) => { void addPicture(e.target.files?.[0]); e.target.value = ""; }} />
+                  </label>
+                )}
+                {pictureError && <p className="text-sm text-destructive">{pictureError}</p>}
+              </div>
+            )}
 
             <details className="rounded border p-3 text-sm">
               <summary className="cursor-pointer font-medium">Capacity and connection requirements (optional)</summary>
@@ -143,7 +207,7 @@ export function AIPromptDialog({ open, onOpenChange, onStop, onGenerate, systemV
               </Button>
               <Button
                 onClick={handleGenerate}
-                disabled={!prompt.trim() || isGenerating}
+                disabled={(!prompt.trim() && !sentPicture) || isGenerating}
                 data-testid="button-generate-ai"
                 className="gap-2"
               >

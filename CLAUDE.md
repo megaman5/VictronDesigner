@@ -674,6 +674,34 @@ Required for full functionality:
 
 ## Recent Changes
 
+**AI repairs send edits, not whole designs** (Oct 26) - after the first pass,
+the AI replies with an edit list (add/remove/move/update a part or wire,
+`server/ai/design-edits.ts`) applied to the best design so far; untouched parts
+stay exactly as they were. It may instead reply `start_over` with a complete
+design. Skipped edits (unknown ids) and discarded passes are reported back to
+the next pass. Changing a design on the canvas uses the same edits from pass 1.
+`AI_REPAIR_MODE = "rewrite"` restores the old behaviour; `bench run
+--repair-mode edits|rewrite` A/Bs it. Benchmarked (core-designs, Argon, 2x, up
+to 4 passes): mean 94.3 vs 92.9, cost $0.68 vs $1.00, p95 81s vs 142s; repair
+passes raised the score 6 times / lowered it once, vs 5 / 2 for rewrites, which
+dropped alternator-charging 71 -> 38 and 62 -> 4.
+
+- **Bug fixed**: since the Aug 20 skills move, "change my design" requests never
+  sent the canvas to the AI (27 logged; a 23-part canvas came back as a new
+  11-part design). The first pass now includes it.
+- **"Wire anyway"** on the Before AI Wire box skips the preflight
+  (`skipPreflight`); the skipped items are logged in `attemptContext`.
+
+**Design from a picture** (Oct 26) - the AI dialog takes an uploaded or
+pasted picture (wiring diagram, sketch, photo) for a new design. The browser
+shrinks it to 1600px JPEG; `server/ai/reference-image.ts` validates it and
+sends it with fixed instructions on *every* round of the streaming endpoint
+(repair rounds rebuild the whole design and would drift otherwise). Logs keep
+only its size and sha256 in `inputSnapshot.referenceImage`, never the image.
+A model without vision is refused with a 400. Tried on a real forum diagram
+(23 parts, Lynx/Orion/2 MPPTs/MultiPlus): Argon copied the parts, ratings and
+gauges in one 85s pass, score 87.
+
 **Production model is now gemini-4-argon** (Oct 24) - on core-designs at the
 production 180s limit it finished 9/10 full designs (flash 7/10), median
 ~101s vs ~158s, ~$0.05 vs ~$0.07 each. Flash's finished designs scored higher

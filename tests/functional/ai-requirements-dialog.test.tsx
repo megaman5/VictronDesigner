@@ -12,6 +12,12 @@ describe('AI prompt entry', () => {
     fireEvent.click(screen.getByTestId('button-generate-ai'));
     expect(onGenerate.mock.calls).toEqual([['2 batteries and solar panel']]);
   });
+  it('offers a picture upload for new designs only', () => {
+    const { rerender } = render(<AIPromptDialog open onOpenChange={() => {}} />);
+    expect(screen.getByTestId('input-ai-picture')).toBeInTheDocument();
+    rerender(<AIPromptDialog open onOpenChange={() => {}} isIterating existingComponentsCount={3} />);
+    expect(screen.queryByTestId('input-ai-picture')).not.toBeInTheDocument();
+  });
   it('allows an example prompt to be submitted without extra steps', () => {
     const onGenerate = vi.fn();
     render(<AIPromptDialog open onOpenChange={() => {}} onGenerate={onGenerate} />);

@@ -671,8 +671,8 @@ export default function SchematicDesigner() {
   // AI generation with SSE streaming
   const [isAiGenerating, setIsAiGenerating] = useState(false);
 
-  const handleAIGenerateWithStreaming = async (prompt: string, requirements?: DesignRequirements) => {
-    if (components.length && isLayoutOnlyRequest(prompt)) {
+  const handleAIGenerateWithStreaming = async (prompt: string, requirements?: DesignRequirements, referenceImage?: string) => {
+    if (!referenceImage && components.length && isLayoutOnlyRequest(prompt)) {
       updateDocument(previous => ({ ...previous, components: tidyComponentLayout(previous.components) }), { label: "tidy icon layout" });
       setAiDialogOpen(false);
       toast({ title: "Icons aligned", description: "Equipment and wiring kept. Undo is available." });
@@ -694,6 +694,7 @@ export default function SchematicDesigner() {
     
     trackAction(isIterating ? "ai_iterate_design" : "ai_generate_system", "action", {
       promptLength: prompt.length,
+      withPicture: Boolean(referenceImage),
       systemVoltage,
       existingComponents: components.length,
     });
@@ -708,6 +709,7 @@ export default function SchematicDesigner() {
         body: JSON.stringify({
           prompt,
           requirements,
+          referenceImage,
           systemVoltage,
           minQualityScore: 70,
           maxIterations: 6,
@@ -778,6 +780,7 @@ export default function SchematicDesigner() {
                 ...prev, phase: 'checking', iteration: data.iteration,
                 maxIterations: data.maxIterations ?? prev.maxIterations,
                 score: data.score, errorCount: data.errorCount, warningCount: data.warningCount, isBest: data.isBest,
+                draft: data.draft ?? prev.draft, editSummary: data.editSummary ?? prev.editSummary,
               } : null);
             } else if (currentEventType === "complete") {
               receivedTerminalEvent = true;
@@ -833,14 +836,14 @@ export default function SchematicDesigner() {
 
   // AI wire generation mutation
   const aiWireMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (options?: { skipPreflight?: boolean }) => {
       aiWireInputDocument.current = designDocument;
       if (components.length === 0) {
         throw new Error("Please add components to the canvas first");
       }
       const parsedRequirements = designRequirementsSchema.safeParse(designDocument.requirements);
       const preflight = wirePreflight(components, parsedRequirements.success ? parsedRequirements.data : undefined);
-      if (preflight.length) return { preflight };
+      if (preflight.length && !options?.skipPreflight) return { preflight };
 
       // Prepare validation feedback and wire calculations for AI
       const validationFeedback = validationResult ? {
@@ -900,6 +903,7 @@ export default function SchematicDesigner() {
         requirements: designRequirementsSchema.safeParse(designDocument.requirements).success ? designDocument.requirements : undefined,
         validationFeedback,
         wireCalculationIssues: wireCalculationIssues.length > 0 ? wireCalculationIssues : undefined,
+        skipPreflight: options?.skipPreflight || undefined,
       });
       return res.json();
     },
@@ -2112,6 +2116,10 @@ export default function SchematicDesigner() {
               }}>Show equipment</Button>}
             </li>)}
           </ul>
+          <div className="flex flex-col gap-2 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-muted-foreground">You can wire anyway. The checker will flag what is still missing.</p>
+            <Button variant="secondary" size="sm" data-testid="button-wire-anyway" onClick={() => { setWireBlockers([]); aiWireMutation.mutate({ skipPreflight: true }); }}>Wire anyway</Button>
+          </div>
         </DialogContent>
       </Dialog>
       <TopBar
@@ -2119,7 +2127,7 @@ export default function SchematicDesigner() {
         canvasMode={canvasMode}
         onCanvasModeChange={mode => { setWireConnectionMode(false); setCanvasMode(mode); }}
         onAIPrompt={() => setAiDialogOpen(true)}
-        onAIWire={() => aiWireMutation.mutate()}
+        onAIWire={() => aiWireMutation.mutate(undefined)}
         onExport={() => { setCanvasMode("2d"); setExportDialogOpen(true); }}
         onSave={() => { setCanvasMode("2d"); setSaveDialogOpen(true); }}
         onOpen={() => setOpenDialogOpen(true)}
@@ -2347,7 +2355,7 @@ export default function SchematicDesigner() {
           setIterationProgress(null);
           setAiDialogOpen(false);
         }}
-        onGenerate={(prompt, requirements) => handleAIGenerateWithStreaming(prompt, requirements)}
+        onGenerate={(prompt, requirements, referenceImage) => handleAIGenerateWithStreaming(prompt, requirements, referenceImage)}
         systemVoltage={systemVoltage}
         existingComponents={components}
         isGenerating={isAiGenerating}

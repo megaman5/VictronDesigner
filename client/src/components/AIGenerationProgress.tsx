@@ -17,6 +17,10 @@ export interface AIGenerationProgressState {
   warningCount?: number;
   isBest?: boolean;
   usedFallback?: boolean;
+  /** Design after the last checked pass. Repair passes send edits, not a design, so this is what the draft shows. */
+  draft?: ReturnType<typeof parseStreamingDesign>;
+  /** What the last repair pass did, e.g. "3 edits" or "Started over". */
+  editSummary?: string;
 }
 
 const duration = (ms: number) => {
@@ -28,7 +32,8 @@ const labels = { waiting: 'Waiting for the AI', planning: 'Planning your system'
 export function AIGenerationProgress({ progress, onStop }: { progress: AIGenerationProgressState; onStop: () => void }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
-  const draft = useMemo(() => parseStreamingDesign(progress.streamingText ?? ''), [progress.streamingText]);
+  const streamed = useMemo(() => parseStreamingDesign(progress.streamingText ?? ''), [progress.streamingText]);
+  const draft = streamed.components.length || !progress.draft ? streamed : progress.draft;
   const patternId = useId().replaceAll(':', '');
   const positions = new Map(draft.components.map(c => [c.id, c]));
   const visibleWires = draft.wires.filter(w => positions.has(w.fromComponentId) && positions.has(w.toComponentId));
@@ -41,7 +46,7 @@ export function AIGenerationProgress({ progress, onStop }: { progress: AIGenerat
     <div className="flex items-start justify-between gap-3">
       <div>
         <p className="flex items-center gap-2 text-base font-semibold" role="status"><Loader2 className="h-4 w-4 animate-spin text-primary" />{labels[progress.phase]}</p>
-        <p className="mt-1 text-xs text-muted-foreground">Pass {progress.iteration} of up to {progress.maxIterations}{progress.usedFallback ? ' · Using backup AI' : ''}</p>
+        <p className="mt-1 text-xs text-muted-foreground">Pass {progress.iteration} of up to {progress.maxIterations}{progress.usedFallback ? ' · Using backup AI' : ''}{progress.editSummary ? ` · Last pass: ${progress.editSummary}` : ''}</p>
       </div>
       <span className="font-mono text-sm tabular-nums text-muted-foreground" aria-label="Elapsed time">{duration(now - progress.startedAt)}</span>
     </div>

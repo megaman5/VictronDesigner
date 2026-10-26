@@ -5,6 +5,7 @@ import { buildDesignReview } from '../../shared/design-review';
 import { checkDesignRequirements, designRequirementsSchema, extractDesignRequirements, type RequirementCheck } from '../../shared/design-requirements';
 import { AI_POLICY_VERSION, isRepairableAIIssue } from '../../shared/ai-policy';
 import { ELECTRICAL_ENGINE_VERSION } from '../../shared/electrical-analysis';
+import { parseReferenceImage } from './reference-image';
 
 export function createRequirementContext(body: any) {
   const systemVoltage = Number(body.systemVoltage ?? 12);
@@ -20,10 +21,13 @@ export function createRequirementContext(body: any) {
     const other = battery === a ? b : a;
     if (connection.polarity === 'positive' && battery && other && !['fuse', 'dc-breaker', 'lynx-distributor'].includes(other.type)) throw Object.assign(new Error('A required direct battery-positive connection conflicts with battery overcurrent protection. Require a protected path through a fuse or DC breaker instead.'), { status: 422, field: `requirements.connections.${connection.id}` });
   }
-  const inputSnapshot = { prompt: body.prompt || '', systemVoltage, settings: { maxIterations: body.maxIterations ?? 6, minQualityScore: body.minQualityScore ?? 70, validationFeedback: body.validationFeedback ?? null, wireCalculationIssues: body.wireCalculationIssues ?? [] }, existingDesign: body.existingDesign || (body.components ? { components: body.components, wires: body.wires || [] } : null), requirements };
+  // Only the picture's size and hash are kept, so logs stay small and the
+  // input hash still changes when the picture does.
+  const referenceImage = parseReferenceImage(body.referenceImage);
+  const inputSnapshot = { prompt: body.prompt || '', systemVoltage, settings: { maxIterations: body.maxIterations ?? 6, minQualityScore: body.minQualityScore ?? 70, validationFeedback: body.validationFeedback ?? null, wireCalculationIssues: body.wireCalculationIssues ?? [] }, existingDesign: body.existingDesign || (body.components ? { components: body.components, wires: body.wires || [] } : null), requirements, ...(referenceImage ? { referenceImage: { bytes: referenceImage.bytes, sha256: referenceImage.sha256 } } : {}) };
   const inputHash = createHash('sha256').update(JSON.stringify(inputSnapshot)).digest('hex');
   const allowWireLengthChanges = /\blengths?\b|\blonger\b|\bshorter\b|\b\d+(?:\.\d+)?\s*(?:ft|feet|foot|meters?|metres?|m)\b/i.test(String(body.prompt || ''));
-  return { requirements, inputHash, inputSnapshot, allowWireLengthChanges };
+  return { requirements, inputHash, inputSnapshot, allowWireLengthChanges, referenceImage };
 }
 export function annotateCandidate(candidate: any, context: ReturnType<typeof createRequirementContext>) {
   restoreWireLengths(candidate.wires ?? [], context.inputSnapshot.existingDesign?.wires ?? [], context.allowWireLengthChanges);
