@@ -287,6 +287,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
    * disconnected, as its BMS or fuse can do. Batteries that differ are also
    * tried alone - with unknown relative resistances that is the only bound.
    */
+  const contactCurrents = new Map<string, number>();
   let sharingCache: Map<string, { value: ElectricalValue; scenario?: WireAnalysis['scenario'] }> | undefined;
   const sharing = () => sharingCache ??= solveSharing();
   const solveSharing = () => {
@@ -432,6 +433,9 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     }
     const scales = [1e-5, 1e-4, 1e-3, 1e-2, 1e-1];
     const worst = new Map<string, { load: number; charge: number; byUnknown: [number, number] }>();
+    const relayPorts = input.components.filter(c => c.type === 'cyrix-ct' && c.properties?.relayState === 'closed').flatMap(c =>
+      ['batt-1-positive', 'batt-2-positive'].map(terminal => ({id: c.id, wires: (adjacency.get(c.id) ?? []).filter(w =>
+        (w.fromComponentId === c.id ? w.fromTerminal : w.toTerminal) === terminal)})));
     const unknownLevels = [1e-6, 1];
     unknownLevels.forEach((unknownOhms, level) => {
       const wires = wireResistors(unknownOhms);
@@ -439,6 +443,14 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
         const rint = batteryList.filter(c => avail.has(unitOf.get(c.id)!)).map(c => ({ id: `rint:${c.id}`, a: plus(c), b: minus(c), ohms: scale * 100 / (Number(c.properties?.capacity) > 0 ? Number(c.properties!.capacity) : 100) }));
         for (const s of ['load', 'charge'] as const) for (const currents of s === 'load' ? [injections.load] : chargeCases) {
           const solved = solveResistorNetwork([...wires, ...rint], currents);
+          // Net current at a main terminal is the contact duty. Sum signed flows
+          // in this scenario, before retaining maxima across battery availability.
+          for (const port of relayPorts) {
+            const flows = port.wires.map(w => { const amps = solved.current.get(w.id); return amps === undefined ? undefined : amps * (w.fromComponentId === port.id ? 1 : -1); });
+            if (flows.length && flows.every((a): a is number => a !== undefined)) {
+              contactCurrents.set(port.id, Math.max(contactCurrents.get(port.id) ?? 0, Math.abs(flows.reduce((sum, a) => sum + a, 0))));
+            }
+          }
           for (const id of Array.from(wireEnds.keys())) {
             const amps = solved.current.get(id);
             if (amps === undefined) continue;
@@ -722,7 +734,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       if (!['argofet','cyrix-ct'].includes(device.type) || (device.type==='cyrix-ct' && (w.fromComponentId===id?w.fromTerminal:w.toTerminal)==='ground')) continue;
       const rating=Number(device.properties?.amps ?? device.properties?.maxCurrent);
       if (!(rating>0)) analysis.issues.push(`Set the continuous current rating for ${device.name || device.type}.`);
-      else if (value.currentA!>rating) analysis.issues.push(`${device.name || device.type} current ${value.currentA!.toFixed(1)}A exceeds its ${rating}A continuous rating.`);
+      else if (device.type === 'argofet' && value.currentA!>rating) analysis.issues.push(`${device.name || device.type} current ${value.currentA!.toFixed(1)}A exceeds its ${rating}A continuous rating.`);
     }
     if (value.status === 'known' && scenario !== 'normal-ground') {
       if (!positive(w.length)) analysis.issues.push('Set a positive physical wire length to calculate conductor size.');
@@ -743,6 +755,18 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       }
     }
     result.wires[w.id] = analysis;
+  }
+  if (input.components.some(c => c.type === 'cyrix-ct' && c.properties?.relayState === 'closed')) sharing();
+  for (const device of input.components.filter(c => c.type === 'cyrix-ct' && c.properties?.relayState === 'closed')) {
+    const rating = Number(device.properties?.amps ?? device.properties?.maxCurrent);
+    const current = contactCurrents.get(device.id);
+    if (!(rating > 0) || current === undefined || current <= rating) continue;
+    const message = `${device.name || device.type} current ${current.toFixed(1)}A exceeds its ${rating}A continuous rating.`;
+    for (const wire of adjacency.get(device.id) ?? []) {
+      if (domains.get(wire.id) !== 'positive') continue;
+      const value = result.wires[wire.id];
+      if (value && !value.issues.includes(message)) value.issues.push(message);
+    }
   }
   result.assumptions = Array.from(new Set([...result.assumptions, ...Array.from(pvWires.values()).flatMap(value => value.assumptions)]));
   return result;
