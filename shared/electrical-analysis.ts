@@ -5,7 +5,7 @@ import type { WireCalculation } from './schema';
 import { analyzePVCircuits, panelOperatingValue } from './pv-analysis';
 import { solveResistorNetwork, type Resistor } from './dc-network';
 
-export const ELECTRICAL_ENGINE_VERSION = '1.6.1';
+export const ELECTRICAL_ENGINE_VERSION = '1.7.0';
 export interface AnalysisComponent { id: string; type: string; name?: string; properties?: Record<string, any> }
 export interface AnalysisWire {
   id: string; fromComponentId: string; toComponentId: string;
@@ -102,6 +102,8 @@ function terminalDomain(component: AnalysisComponent, terminal: string | undefin
   if (component.type === 'busbar-negative' && /^neg-[1-6]$/.test(terminal ?? '')) return 'negative';
   if (component.type === 'ac-load' && terminal === 'hot') return 'hot';
   if (component.type === 'quattro' && /^ac-in-[12]-(hot|neutral|ground)$/.test(terminal ?? '')) return terminal!.endsWith('ground') ? 'ground' : terminal!.endsWith('neutral') ? 'neutral' : 'hot';
+  if (component.type === 'custom' && component.properties?.terminals?.some((t: any) => t.id === terminal && t.type === 'data')) return 'data';
+  if (component.type === 'bmv' && terminal === 'data') return 'data';
   const definition = DEVICE_DEFINITIONS[component.type === 'quattro' ? 'multiplus' : component.type]?.terminals.find(t => t.id === terminal);
   if (!definition) return undefined;
   if (definition.type === 'ac-in' || definition.type === 'ac-out') {
@@ -446,10 +448,9 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     for (const id of Array.from(supplied.use)) {
       const c = components.get(id)!, p = c.properties ?? {};
       if (c.type === 'dc-load') {
-        const v = p.voltage ?? islandV;
-        if (finite(p.watts ?? p.power) && positive(v)) amps += (p.watts ?? p.power) / v;
-        else if (finite(p.amps)) amps += p.amps;
-        else return unresolved('Set load watts or amps.');
+        const value = demand(c, islandV);
+        if (value.status !== 'known') return value;
+        amps += value.currentA!;
       } else if (c.type === 'orion-dc-dc') {
         const v = dcdcInput(c); if (v.status !== 'known') return v; amps += v.currentA!;
       } else if (c.type === 'cerbo') amps += (positive(p.watts) ? p.watts : CERBO_TYPICAL_WATTS) / islandV;
@@ -489,8 +490,8 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     if (c.type === 'dc-load' || c.type === 'ac-load') {
       const voltage = c.type === 'ac-load' ? getACVoltage(c) : p.voltage ?? dcV;
       if (!positive(voltage)) return unresolved('Set a positive nominal voltage.');
-      if (finite(p.watts ?? p.power)) return known((p.watts ?? p.power) / voltage, voltage, 'declared load watts / nominal voltage');
-      if (finite(p.amps)) return known(p.amps, voltage, 'declared load current');
+      const currents = [p.peakAmps, p.amps, finite(p.peakWatts) ? p.peakWatts / voltage : undefined, finite(p.watts ?? p.power) ? (p.watts ?? p.power) / voltage : undefined].filter(finite);
+      if (currents.length) return known(Math.max(...currents), voltage, 'maximum declared load duty (watts, amps, peak)');
       return unresolved('Set load watts or amps.');
     }
     if (inverters.has(c.type)) {

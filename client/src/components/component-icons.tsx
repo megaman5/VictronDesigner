@@ -286,6 +286,8 @@ const ICONS: Record<string, (p: IconProps) => JSX.Element> = {
   "lynx-distributor": LynxIcon,
   "lynx-smart-bms": LynxIcon,
   cerbo: GxIcon,
+  "gx-touch": (p: IconProps) => <Svg {...p}><rect x="2" y="4" width="20" height="15" rx="2"/><path d="M5 8h14M9 21h6M12 19v2"/></Svg>,
+  "tank-sender": (p: IconProps) => <Svg {...p}><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 2v13h5"/><circle cx="15" cy="15" r="2"/></Svg>,
   fuse: FuseIcon,
   "dc-breaker": BreakerIcon,
   "ac-breaker": BreakerIcon,

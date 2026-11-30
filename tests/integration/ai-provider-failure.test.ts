@@ -184,7 +184,7 @@ describe("Production AI endpoints during a billing outage", () => {
       expect(response.status).toBe(200);
       expect(text).not.toContain("backup AI could not produce");
       expect(text).toContain("battery-1");
-      expect(mocks.log).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+      expect(mocks.log).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
     });
 
   it("sends the previous wiring and validator feedback on the next correction pass", async () => {

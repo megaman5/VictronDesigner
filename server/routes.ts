@@ -9,7 +9,7 @@ import { observabilityStorage } from "./observability-storage";
 import { appSettingsStorage, DEFAULT_AI_MODEL, DEFAULT_WIRE_ROUTING_STYLE, WIRE_ROUTING_STYLE_VALUES } from "./app-settings-storage";
 import { normalizeAIDesign } from "./ai-design-normalizer";
 import { parseAIDesign } from "./ai/parse-design";
-import { createRequirementContext, annotateCandidate, requirementFeedback, preserveRepairEquipment, createAIRunBudget, repairFeedback, reviewFeedback } from "./ai/requirements";
+import { createRequirementContext, candidateSucceeded, annotateCandidate, preserveInitialCustomEquipment, requirementFeedback, preserveRepairEquipment, createAIRunBudget, repairFeedback, reviewFeedback } from "./ai/requirements";
 import { registerAIRoutes } from "./ai/routes";
 import { systemDesignSkill, wireComponentsSkill } from "./ai/skills";
 import { insertSchematicSchema, updateSchematicSchema, insertCustomComponentSchema, updateCustomComponentSchema, type AISystemRequest, type AISystemResponse } from "@shared/schema";
@@ -293,7 +293,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }));
 
       const validation = validateDesign(components, wiresWithIds, systemVoltage);
-      res.json(buildDesignReview({ components, wires, systemVoltage, options: req.body.options, requirements: req.body.requirements }, validation));
+      res.json(buildDesignReview({ components, wires: wiresWithIds, systemVoltage, options: req.body.options, requirements: req.body.requirements }, validation));
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }
@@ -318,6 +318,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
+      requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
       aiModel = await getAIModel();
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
@@ -392,11 +393,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Repair invented terminal ids and size the wires (same pass the
       // iterative endpoints use) so single-shot output is usable too.
       if (Array.isArray(response.components)) {
+        preserveInitialCustomEquipment(response, requirementContext);
         const wiresWithIds = (response.wires || []).map((wire: any, index: number) => ({
           ...wire,
           id: wire.id || `wire-${index}-${wire.fromComponentId}-${wire.toComponentId}-${wire.polarity}`
         }));
-        const normalized = normalizeAIDesign(response.components, wiresWithIds, systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges });
+        const normalized = normalizeAIDesign(response.components, wiresWithIds, systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges, wireUnits: requirementContext.requirements.wireUnits });
         if (normalized.repairs.length > 0) {
           console.log(`[AI] Normalized design: ${normalized.repairs.length} repair(s)`);
         }
@@ -421,8 +423,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         action: "generate-system",
         prompt,
         systemVoltage,
-        success: true,
-        qualityScore: response.validation.score,
+        success: candidateSucceeded(response, requirementContext.abortCause?.()),
+        qualityScore: response.review.score,
         iterationHistory: requestHistory,
         durationMs: Date.now() - startTime,
         componentCount: response.components?.length || 0,
@@ -488,6 +490,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
+      requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
       aiModel = await getAIModel();
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
@@ -640,12 +643,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }));
         const repairCandidate = { components, wires: mergedWiresWithIds };
         preserveRepairEquipment(repairCandidate, bestCandidate ?? { components, wires: existingWires, validation: currentValidation }, components, requirementContext.allowWireLengthChanges);
-        mergedWiresWithIds = normalizeAIDesign(components, repairCandidate.wires, systemVoltage, { existingWires: wires, allowWireLengthChanges: requirementContext.allowWireLengthChanges }).wires;
+        mergedWiresWithIds = normalizeAIDesign(components, repairCandidate.wires, systemVoltage, { existingWires: wires, allowWireLengthChanges: requirementContext.allowWireLengthChanges, wireUnits: requirementContext.requirements.wireUnits }).wires;
         mergedWires = mergedWiresWithIds;
         let validation = validateDesign(components, mergedWiresWithIds, systemVoltage);
         const candidate = annotateCandidate({ components, wires: mergedWiresWithIds, validation, producedByBackup: aiSession.usedFallback }, requirementContext);
         const candidateCheck = candidate.requirementCheck;
-        const score = validation.score;
+        const score = candidate.review.score;
         
         console.log(`Iteration ${iteration + 1} validation score: ${score}/100`);
         console.log(`Errors: ${validation.issues.filter((i: any) => i.severity === "error").length}, Warnings: ${validation.issues.filter((i: any) => i.severity === "warning").length}`);
@@ -669,7 +672,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Keep track of best result
         if (prefersAICandidate(candidate, bestCandidate)) {
           bestCandidate = candidate;
-          bestScore = score; bestWires = mergedWires; bestValidation = validation; bestRequirementCheck = candidateCheck;
+          bestScore = candidate.review.score; bestWires = mergedWires; bestValidation = validation; bestRequirementCheck = candidateCheck;
         }
         const progress = correctionTracker.observe(candidate);
         const decision = candidateDecision(candidate, minQualityScore);
@@ -685,7 +688,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       if (!bestCandidate) throw new Error("No usable AI wiring candidate was returned.");
-      bestCandidate.stopReason = correctionStopReason ?? runBudget.abortCause() ?? "iteration-budget";
+      annotateCandidate(bestCandidate, requirementContext);
+      bestCandidate.stopReason = requirementContext.abortCause?.() ?? correctionStopReason ?? "iteration-budget";
       aiSession.assertValidFallback(bestCandidate.review, minQualityScore, bestCandidate.requirementCheck, bestCandidate.producedByBackup);
 
       // Log to observability
@@ -698,10 +702,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         action: "wire-components",
         prompt: `Wire ${components.length} components`,
         systemVoltage,
-        success: true,
+        success: candidateSucceeded(bestCandidate, requirementContext.abortCause?.()),
         durationMs: Date.now() - startTime,
         iterations: attemptedIterations,
-        qualityScore: Math.round(bestScore), // Round to integer for database
+        qualityScore: Math.round(bestCandidate.review.score), // Round to integer for database
         componentCount: components.length,
         wireCount: bestWires.length,
         ...aiSession?.metadata,
@@ -772,6 +776,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
+      requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
       aiModel = await getAIModel();
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
@@ -800,14 +805,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!bestDesign) throw new Error("No usable AI candidate was returned within the run budget.");
         annotateCandidate(bestDesign, requirementContext);
         finalIteration = attemptedIterations;
-        bestDesign.stopReason = correctionStopReason ?? runBudget.abortCause() ?? (achievedQualityThreshold ? "quality-threshold" : "iteration-budget");
+        bestDesign.stopReason = requirementContext.abortCause?.() ?? correctionStopReason ?? (achievedQualityThreshold ? "quality-threshold" : "iteration-budget");
         achievedQualityThreshold = achievedQualityThreshold && candidateDecision(bestDesign, minQualityScore).reason === "quality-threshold";
         aiSession!.assertValidFallback(bestDesign?.review, minQualityScore, bestDesign?.requirementCheck, bestDesign?.producedByBackup);
         await observabilityStorage.logAIRequest({
           ...tokenUsage, ...aiSession!.metadata, visitorId: getVisitorId(req),
           userId: (req.user as AuthUser)?.id, userEmail: (req.user as AuthUser)?.email,
           ip: getClientIP(req), action: "iterate-design", prompt, systemVoltage,
-          success: true, durationMs: Date.now() - startTime, iterations: finalIteration,
+          success: candidateSucceeded(bestDesign, requirementContext.abortCause?.()), durationMs: Date.now() - startTime, iterations: finalIteration,
           qualityScore: Math.round(bestScore), componentCount: bestDesign?.components?.length || 0,
           wireCount: bestDesign?.wires?.length || 0, response: { ...bestDesign, attemptContext: requirementContext }, iterationHistory,
         });
@@ -876,8 +881,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Repair the two things the model reliably gets wrong - invented
         // terminal ids and guessed wire gauges - before scoring the design.
         // Both are computable, so spending iterations on them is wasted.
+        preserveInitialCustomEquipment(response, requirementContext);
         preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges);
-        const normalized = normalizeAIDesign(response.components, (response.wires || []).map((wire: any, index: number) => ({ ...wire, id: wire.id || `wire-${index}-${wire.fromComponentId}-${wire.toComponentId}-${wire.polarity}` })), systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges });
+        const normalized = normalizeAIDesign(response.components, (response.wires || []).map((wire: any, index: number) => ({ ...wire, id: wire.id || `wire-${index}-${wire.fromComponentId}-${wire.toComponentId}-${wire.polarity}` })), systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges, wireUnits: requirementContext.requirements.wireUnits });
         if (normalized.repairs.length > 0) {
           console.log(`[AI] Normalized design: ${normalized.repairs.length} repair(s)`);
           for (const r of normalized.repairs.slice(0, 10)) console.log(`  ${r.kind}: ${r.detail}`);
@@ -920,7 +926,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.log("Visual feedback generation skipped:", err);
         }
 
-        // Track this iteration
+        // Track the checked score and issues, not the legacy structural score.
+        (response as any).validation = validation;
+        annotateCandidate(response, requirementContext);
         iterationHistory.push({
           durationMs: Date.now() - iterationStartedAt,
           model: aiModel,
@@ -930,16 +938,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
           iteration: iteration + 1,
           finishReason: completion.choices[0]?.finish_reason,
           usage: completion.usage,
-          validationIssues: validation.issues,
-          score: validation.score,
-          errorCount: validation.issues.filter(i => i.severity === 'error').length,
-          warningCount: validation.issues.filter(i => i.severity === 'warning').length,
+          validationIssues: (response as any).review?.issues ?? validation.issues,
+          score: (response as any).review?.score ?? validation.score,
+          errorCount: ((response as any).review?.issues ?? validation.issues).filter((i:any) => i.severity === 'error').length,
+          warningCount: ((response as any).review?.issues ?? validation.issues).filter((i:any) => i.severity === 'warning').length,
           design: response,
           validation
         });
 
-        (response as any).validation = validation;
-        annotateCandidate(response, requirementContext);
         const progress = correctionTracker.observe(response);
         const decision = candidateDecision(response, minQualityScore);
         iterationHistory.at(-1).review = (response as any).review;
@@ -949,7 +955,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         // Update best design if this is better OR if we don't have one yet
         if (prefersAICandidate(response, bestDesign)) {
-          bestScore = validation.score;
+          bestScore = (response as any).review?.score ?? validation.score;
           bestDesign = {
             ...response,
             validation,
@@ -1005,6 +1011,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
+      requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
       aiModel = await getAIModel();
       const {
         prompt,
@@ -1253,10 +1260,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Repair the two things the model reliably gets wrong - invented
         // terminal ids and guessed wire gauges - before scoring the design.
         // Both are computable, so spending iterations on them is wasted.
-        // An edit list already leaves untouched parts alone, and starting over
-        // is a deliberate rewrite, so only whole-design repairs are pinned.
-        if (!editOutcome) preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges);
-        const normalized = normalizeAIDesign(response.components, (response.wires || []).map((wire: any, index: number) => ({ ...wire, id: wire.id || `wire-${index}-${wire.fromComponentId}-${wire.toComponentId}-${wire.polarity}` })), systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges });
+        // Automatic correction passes preserve electrical duty for both edit
+        // lists and whole-design replies. The first user-requested edit is free
+        // to change equipment because bestDesign is still empty.
+        preserveInitialCustomEquipment(response, requirementContext);
+        preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges);
+        const normalized = normalizeAIDesign(response.components, (response.wires || []).map((wire: any, index: number) => ({ ...wire, id: wire.id || `wire-${index}-${wire.fromComponentId}-${wire.toComponentId}-${wire.polarity}` })), systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges, wireUnits: requirementContext.requirements.wireUnits });
         if (normalized.repairs.length > 0) {
           console.log(`[AI] Normalized design: ${normalized.repairs.length} repair(s)`);
           for (const r of normalized.repairs.slice(0, 10)) console.log(`  ${r.kind}: ${r.detail}`);
@@ -1293,21 +1302,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.log("Visual feedback generation skipped:", err);
         }
 
-        // Track this iteration
+        // Track the checked score and issues, not the legacy structural score.
+        (response as any).validation = validation;
+        annotateCandidate(response, requirementContext);
         iterationHistory.push({
           durationMs: Date.now() - iterationStartedAt,
           model: aiModel,
           skillVersion: systemDesignSkill.version,
           finishReason,
           usage: { inputTokens: promptTokens, outputTokens: completionTokens },
-          validationIssues: validation.issues,
+          validationIssues: (response as any).review?.issues ?? validation.issues,
           requirementCheck: (response as any).requirementCheck,
           repairScope: bestDesign?.validation?.issues.flatMap((issue: any) => issue.componentIds || []) || [],
           edits: editOutcome,
           iteration: iteration + 1,
-          score: validation.score,
-          errorCount: validation.issues.filter(i => i.severity === 'error').length,
-          warningCount: validation.issues.filter(i => i.severity === 'warning').length
+          score: (response as any).review?.score ?? validation.score,
+          errorCount: ((response as any).review?.issues ?? validation.issues).filter((i:any) => i.severity === 'error').length,
+          warningCount: ((response as any).review?.issues ?? validation.issues).filter((i:any) => i.severity === 'warning').length
         });
 
         // Log validation details
@@ -1320,8 +1331,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.log(`  No issues found`);
         }
 
-        (response as any).validation = validation;
-        annotateCandidate(response, requirementContext);
         const progress = correctionTracker.observe(response);
         const decision = candidateDecision(response, minQualityScore);
         iterationHistory.at(-1).review = (response as any).review;
@@ -1336,7 +1345,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ? `\n\nYOUR LAST ${editOutcome.kind === "start-over" ? "REWRITE" : "EDITS"} WERE DISCARDED: the result was not better (errors ${previousErrors} -> ${validation.issues.filter(i => i.severity === 'error').length}). Edit the previous design below again, differently.`
           : "");
         if (kept) {
-          bestScore = validation.score;
+          bestScore = (response as any).review?.score ?? validation.score;
           bestDesign = {
             ...response,
             validation,
@@ -1349,10 +1358,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         sendEvent('iteration-complete', {
           requirementCheck: (response as any).requirementCheck,
           iteration: iteration + 1,
-          score: validation.score,
-          errorCount: validation.issues.filter(i => i.severity === 'error').length,
-          warningCount: validation.issues.filter(i => i.severity === 'warning').length,
-          isBest: validation.score === bestScore,
+          score: (response as any).review?.score ?? validation.score,
+          errorCount: ((response as any).review?.issues ?? validation.issues).filter((i:any) => i.severity === 'error').length,
+          warningCount: ((response as any).review?.issues ?? validation.issues).filter((i:any) => i.severity === 'warning').length,
+          isBest: (response as any).review?.score === bestScore,
           editSummary: editOutcome ? summarizeEdits(editOutcome) : undefined,
           // Edit replies are not a design, so the live draft shows the
           // checked result between passes instead of the streamed text.
@@ -1377,10 +1386,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
             action: "iterate-design",
             prompt,
             systemVoltage,
-            success: true,
+            success: candidateSucceeded(bestDesign, requirementContext.abortCause?.()),
             durationMs: Date.now() - startTime,
             iterations: iteration + 1,
-            qualityScore: Math.round(validation.score), // Round to integer for database
+            qualityScore: Math.round(bestDesign.review.score), // Round to integer for database
             componentCount: bestDesign.components?.length || 0,
             wireCount: bestDesign.wires?.length || 0,
             ...aiSession?.metadata,
@@ -1394,7 +1403,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           attemptContext: { ...requirementContext, skillVersion: systemDesignSkill.version },
           requirements: requirementContext.requirements,
           requirementCheck: bestDesign?.requirementCheck,
-          runStatus: bestDesign?.runStatus, review: bestDesign?.review, stopReason: correctionStopReason ?? runBudget.abortCause() ?? "iteration-budget",
+          runStatus: bestDesign?.runStatus, review: bestDesign?.review, stopReason: requirementContext.abortCause?.() ?? correctionStopReason ?? "iteration-budget",
               components: bestDesign.components,
               wires: bestDesign.wires,
               description: bestDesign.description,
@@ -1476,6 +1485,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return;
       }
 
+      annotateCandidate(bestDesign, requirementContext);
       const finalValidationFeedback = reviewFeedback(bestDesign);
       aiSession.assertValidFallback(bestDesign.review, minQualityScore, bestDesign.requirementCheck, bestDesign.producedByBackup);
 
@@ -1489,7 +1499,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         action: "iterate-design",
         prompt,
         systemVoltage,
-        success: true,
+        success: candidateSucceeded(bestDesign, requirementContext.abortCause?.()),
         durationMs: Date.now() - startTime,
         iterations: attemptedIterations,
         qualityScore: bestScore,
@@ -1505,7 +1515,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           attemptContext: { ...requirementContext, skillVersion: systemDesignSkill.version },
           requirements: requirementContext.requirements,
           requirementCheck: bestDesign?.requirementCheck,
-          runStatus: bestDesign?.runStatus, review: bestDesign?.review, stopReason: correctionStopReason ?? runBudget.abortCause() ?? "iteration-budget",
+          runStatus: bestDesign?.runStatus, review: bestDesign?.review, stopReason: requirementContext.abortCause?.() ?? correctionStopReason ?? "iteration-budget",
           components: bestDesign.components,
           wires: bestDesign.wires,
           description: bestDesign.description,
@@ -1519,7 +1529,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...bestDesign,
         iterationHistory,
         finalIteration: attemptedIterations,
-        stopReason: correctionStopReason ?? runBudget.abortCause() ?? "iteration-budget",
+        stopReason: requirementContext.abortCause?.() ?? correctionStopReason ?? "iteration-budget",
         achievedQualityThreshold: candidateDecision(bestDesign, minQualityScore).reason === "quality-threshold"
       });
       res.end();

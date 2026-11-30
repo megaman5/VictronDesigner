@@ -2,7 +2,7 @@ export type TerminalOrientation = "left" | "right" | "top" | "bottom";
 
 export interface Terminal {
   id: string;
-  type: "positive" | "negative" | "hot" | "neutral" | "ground" | "ac-in" | "ac-out" | "pv-positive" | "pv-negative";
+  type: "positive" | "negative" | "hot" | "neutral" | "ground" | "ac-in" | "ac-out" | "pv-positive" | "pv-negative" | "data";
   label: string;
   x: number; // Relative to component's top-left corner
   y: number; // Relative to component's top-left corner
@@ -35,6 +35,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
     width: 180,
     height: 140,
     terminals: [
+      { id: "ve-bus", type: "data", label: "VE-BUS", x: 8, y: 20, color: "hsl(var(--muted))", orientation: "left" },
       { id: "ac-in-hot", type: "ac-in", label: "AC IN L", x: 20, y: 148, color: "hsl(var(--wire-ac-hot))", orientation: "bottom" },
       { id: "ac-in-neutral", type: "ac-in", label: "AC IN N", x: 40, y: 148, color: "hsl(var(--wire-neutral))", orientation: "bottom" },
       { id: "ac-in-ground", type: "ground", label: "AC IN G", x: 60, y: 148, color: "hsl(var(--wire-ac-ground))", orientation: "bottom" },
@@ -52,6 +53,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
     width: 240,
     height: 150,
     terminals: [
+      { id: "ve-bus", type: "data", label: "VE-BUS", x: 8, y: 20, color: "hsl(var(--muted))", orientation: "left" },
       { id: "ac-in-1-hot", type: "ac-in", label: "AC1 L", x: 20, y: 158, color: "hsl(var(--wire-ac-hot))", orientation: "bottom" },
       { id: "ac-in-1-neutral", type: "ac-in", label: "AC1 N", x: 40, y: 158, color: "hsl(var(--wire-neutral))", orientation: "bottom" },
       { id: "ac-in-1-ground", type: "ground", label: "AC1 G", x: 60, y: 158, color: "hsl(var(--wire-ac-ground))", orientation: "bottom" },
@@ -94,6 +96,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
     width: 160,
     height: 130,
     terminals: [
+      { id: "ve-direct", type: "data", label: "VE-DIRECT", x: 8, y: 20, color: "hsl(var(--muted))", orientation: "left" },
       { id: "pv-positive", type: "pv-positive", label: "PV+", x: 30, y: 108, color: "hsl(var(--wire-positive))", orientation: "bottom" },
       { id: "pv-negative", type: "pv-negative", label: "PV-", x: 50, y: 108, color: "hsl(var(--wire-negative))", orientation: "bottom" },
       { id: "batt-positive", type: "positive", label: "BATT+", x: 110, y: 108, color: "hsl(var(--wire-positive))", orientation: "bottom" },
@@ -101,15 +104,39 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
     ],
   },
 
+  "gx-touch": {
+    width: 180, height: 120,
+    terminals: [
+      { id: "hdmi", type: "data", label: "HDMI", x: 8, y: 50, color: "hsl(var(--muted))", orientation: "left" },
+      { id: "usb", type: "data", label: "USB PWR", x: 8, y: 90, color: "hsl(var(--muted))", orientation: "left" },
+    ],
+  },
+  "tank-sender": {
+    width: 140, height: 100,
+    terminals: [
+      { id: "signal", type: "data", label: "SIGNAL", x: 132, y: 35, color: "hsl(var(--muted))", orientation: "right" },
+      { id: "return", type: "data", label: "RETURN", x: 132, y: 70, color: "hsl(var(--muted))", orientation: "right" },
+    ],
+  },
   cerbo: {
     width: 180,
     height: 120,
     terminals: [
       { id: "power-positive", type: "positive", label: "PWR+", x: 8, y: 50, color: "hsl(var(--wire-positive))", orientation: "left" },
       { id: "power-negative", type: "negative", label: "PWR-", x: 8, y: 70, color: "hsl(var(--wire-negative))", orientation: "left" },
-      { id: "ve-bus", type: "ground", label: "VE.Bus", x: 172, y: 33, color: "hsl(var(--muted))", orientation: "right" },
-      { id: "ve-direct", type: "ground", label: "VE.Direct", x: 172, y: 50, color: "hsl(var(--muted))", orientation: "right" },
-      { id: "ve-can", type: "ground", label: "CAN", x: 172, y: 67, color: "hsl(var(--muted))", orientation: "right" },
+      { id: "ve-bus", type: "data", label: "VE.Bus", x: 172, y: 33, color: "hsl(var(--muted))", orientation: "right" },
+      { id: "ve-direct", type: "data", label: "VE.Direct", x: 172, y: 50, color: "hsl(var(--muted))", orientation: "right" },
+      { id: "ve-can", type: "data", label: "CAN", x: 172, y: 67, color: "hsl(var(--muted))", orientation: "right" },
+      { id: "tank-1", type: "data", label: "T1", x: 25, y: 128, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "tank-return-1", type: "data", label: "R1", x: 35, y: 128, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "tank-2", type: "data", label: "T2", x: 50, y: 128, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "tank-return-2", type: "data", label: "R2", x: 60, y: 128, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "tank-3", type: "data", label: "T3", x: 75, y: 128, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "tank-return-3", type: "data", label: "R3", x: 85, y: 128, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "tank-4", type: "data", label: "T4", x: 100, y: 128, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "tank-return-4", type: "data", label: "R4", x: 110, y: 128, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "hdmi", type: "data", label: "HDMI", x: 172, y: 88, color: "hsl(var(--muted))", orientation: "right" },
+      { id: "usb", type: "data", label: "USB", x: 172, y: 108, color: "hsl(var(--muted))", orientation: "right" },
     ],
   },
 
@@ -117,7 +144,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
     width: 140,
     height: 140,
     terminals: [
-      { id: "data", type: "ground", label: "VE.Direct", x: 132, y: 59, color: "hsl(var(--muted))", orientation: "right" },
+      { id: "data", type: "data", label: "VE.Direct", x: 132, y: 59, color: "hsl(var(--muted))", orientation: "right" },
     ],
   },
 
@@ -164,7 +191,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
     terminals: [
       { id: "negative", type: "negative", label: "BATT-", x: 20, y: 90, color: "hsl(var(--wire-negative))", orientation: "bottom" },
       { id: "system-minus", type: "negative", label: "SYS-", x: 70, y: 90, color: "hsl(var(--wire-negative))", orientation: "bottom" },
-      { id: "data", type: "ground", label: "VE.Direct", x: 120, y: 90, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "data", type: "data", label: "VE.Direct", x: 120, y: 90, color: "hsl(var(--muted))", orientation: "bottom" },
     ],
   },
 
@@ -176,7 +203,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
       { id: "input-negative", type: "negative", label: "IN-", x: 8, y: 70, color: "hsl(var(--wire-negative))", orientation: "left" },
       { id: "output-positive", type: "positive", label: "OUT+", x: 152, y: 50, color: "hsl(var(--wire-positive))", orientation: "right" },
       { id: "output-negative", type: "negative", label: "OUT-", x: 152, y: 70, color: "hsl(var(--wire-negative))", orientation: "right" },
-      { id: "remote", type: "ground", label: "REM", x: 80, y: 112, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "remote", type: "data", label: "REM", x: 80, y: 112, color: "hsl(var(--muted))", orientation: "bottom" },
     ],
   },
 
@@ -187,7 +214,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
       { id: "bank-positive", type: "positive", label: "24V+", x: 75, y: 8, color: "hsl(var(--wire-positive))", orientation: "top" },
       { id: "midpoint", type: "positive", label: "MID", x: 8, y: 60, color: "hsl(var(--wire-positive))", orientation: "left" },
       { id: "bank-negative", type: "negative", label: "0V-", x: 75, y: 112, color: "hsl(var(--wire-negative))", orientation: "bottom" },
-      { id: "alarm", type: "ground", label: "ALARM", x: 142, y: 60, color: "hsl(var(--muted))", orientation: "right" },
+      { id: "alarm", type: "data", label: "ALARM", x: 142, y: 60, color: "hsl(var(--muted))", orientation: "right" },
     ],
   },
 
@@ -200,7 +227,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
       { id: "ac-out-hot", type: "ac-out", label: "AC L", x: 141, y: 45, color: "hsl(var(--wire-ac-hot))", orientation: "right" },
       { id: "ac-out-neutral", type: "ac-out", label: "AC N", x: 141, y: 65, color: "hsl(var(--wire-neutral))", orientation: "right" },
       { id: "ac-out-ground", type: "ground", label: "AC G", x: 141, y: 85, color: "hsl(var(--wire-ac-ground))", orientation: "right" },
-      { id: "remote", type: "ground", label: "REM", x: 80, y: 100, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "remote", type: "data", label: "REM", x: 80, y: 100, color: "hsl(var(--muted))", orientation: "bottom" },
     ],
   },
 
@@ -256,7 +283,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
       { id: "batt-negative", type: "negative", label: "BATT-", x: 8, y: 60, color: "hsl(var(--wire-negative))", orientation: "left" },
       { id: "bus-out-positive", type: "positive", label: "SYS+", x: 212, y: 40, color: "hsl(var(--wire-positive))", orientation: "right" },
       { id: "bus-out-negative", type: "negative", label: "SYS-", x: 212, y: 60, color: "hsl(var(--wire-negative))", orientation: "right" },
-      { id: "ve-can", type: "ground", label: "VE.Can", x: 110, y: 112, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "ve-can", type: "data", label: "VE.Can", x: 110, y: 112, color: "hsl(var(--muted))", orientation: "bottom" },
     ],
   },
 
@@ -270,7 +297,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
       { id: "system-positive", type: "positive", label: "SYS+", x: 212, y: 40, color: "hsl(var(--wire-positive))", orientation: "right" },
       { id: "system-negative", type: "negative", label: "SYS-", x: 212, y: 60, color: "hsl(var(--wire-negative))", orientation: "right" },
       { id: "bms-can", type: "ground", label: "BMS-Can", x: 60, y: 132, color: "hsl(var(--muted))", orientation: "bottom" },
-      { id: "ve-can", type: "ground", label: "VE.Can", x: 110, y: 132, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "ve-can", type: "data", label: "VE.Can", x: 110, y: 132, color: "hsl(var(--muted))", orientation: "bottom" },
       { id: "allow-to-charge", type: "ground", label: "ATC", x: 160, y: 132, color: "hsl(var(--muted))", orientation: "bottom" },
     ],
   },
@@ -282,7 +309,7 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
       { id: "input-positive", type: "positive", label: "IN", x: -8, y: 50, color: "hsl(var(--wire-positive))", orientation: "left" },
       { id: "output-positive", type: "positive", label: "OUT", x: 128, y: 50, color: "hsl(var(--wire-positive))", orientation: "right" },
       { id: "ground", type: "negative", label: "GND", x: 60, y: 108, color: "hsl(var(--wire-negative))", orientation: "bottom" },
-      { id: "remote", type: "ground", label: "REM", x: 90, y: 108, color: "hsl(var(--muted))", orientation: "bottom" },
+      { id: "remote", type: "data", label: "REM", x: 90, y: 108, color: "hsl(var(--muted))", orientation: "bottom" },
     ],
   },
 

@@ -1,3 +1,4 @@
+import { dataConnectionIssues } from './data-connections';
 import type { ValidationIssue, ValidationResult } from './schema';
 import { designRequirementsSchema, checkDesignRequirements, type RequirementCheck } from './design-requirements';
 import { analyzeElectricalDesign, electricalFingerprint, type AnalysisResult, type AnalysisOptions, type AnalysisComponent, type AnalysisWire } from './electrical-analysis';
@@ -24,8 +25,9 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
     if (!currentEstimate) return [issue];
     const value = issue.wireId ? analysis.wires[issue.wireId] : undefined;
     if (value?.status === 'known') return [];
-    return [{...issue, message: `Legacy estimate (unverified): ${issue.message}`, suggestion: 'The shared analyzer cannot resolve this circuit. Review this estimate independently before relying on it.'}];
+    return [{...issue, severity: 'warning' as const, category: 'unresolved', message: `Legacy estimate (unverified): ${issue.message}`, suggestion: 'The shared analyzer cannot resolve this circuit. Review this estimate independently before relying on it.'}];
   });
+  issues.push(...dataConnectionIssues(input.components as any[], input.wires as any[]));
   const add = (ruleId: string, issue: ValidationIssue) => issues.push(Object.assign(issue, { ruleId }));
   let requirementCheck: RequirementCheck | undefined;
   if (input.requirements !== undefined) {
@@ -49,7 +51,10 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
     const id = electricalFingerprint({ruleId, components: issue.componentIds ?? [], wires: issue.wireIds ?? [issue.wireId], message: issue.message});
     return {...issue, ruleId, id};
   });
-  return {score: legacy.score, layoutMetrics: legacy.metrics, valid: !enriched.some(i => i.severity === 'error'), issues: enriched, analysis, requirementCheck, checkedFingerprint: reviewFingerprint(input)};
+  const errors = enriched.filter(i => i.severity === 'error').length;
+  const unresolvedCount = enriched.filter(i => i.category === 'unresolved').length;
+  const score = Math.min(legacy.score, Math.max(0, 100 - errors * 15 - unresolvedCount * 5));
+  return {score, layoutMetrics: legacy.metrics, valid: !enriched.some(i => i.severity === 'error'), issues: enriched, analysis, requirementCheck, checkedFingerprint: reviewFingerprint(input)};
 }
 export function reviewHeadline(result: ValidationResult | null, status: ReviewStatus): string {
   if (status === 'failed') return 'Review failed — retry to check this design';

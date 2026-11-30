@@ -80,6 +80,10 @@ function formatMetricArea(mm2: number): string {
 export function formatWireGauge(gauge: string | undefined, format: WireGaugeFormat = "awg"): string {
   if (!gauge) return "";
 
+  if (format === "metric") {
+    const metric = gauge.trim().match(/^(\d+(?:[.,]\d+)?)\s*(?:mm2|mm²|mm\^2|sq\s*mm)$/i);
+    if (metric) return `${Number(metric[1].replace(",", "."))} mm²`;
+  }
   const normalizedGauge = normalizeGauge(gauge);
   const mm2 = AWG_TO_MM2[normalizedGauge];
   if (!mm2) return gauge;

@@ -38,6 +38,7 @@ export interface AILogData {
   model?: string;
   provider?: string;
   modelUsage?: ModelUsage[];
+  usageComplete?: boolean;
   aiRouting?: { primaryModel: string; usedFallback: boolean; primaryFailure?: string };
   /** Token usage as reported by the provider, when it reports any. */
   inputTokens?: number;
@@ -190,6 +191,7 @@ class ObservabilityStorage {
         validationFeedback: data.validationFeedback,
         iterationHistory: data.iterationHistory,
         modelUsage: data.modelUsage,
+        usageComplete: data.usageComplete,
         aiRouting: data.aiRouting,
       }
     };
@@ -213,19 +215,19 @@ class ObservabilityStorage {
         errorMessage: data.errorMessage,
         model: data.model,
         provider: data.provider,
-        inputTokens: data.inputTokens,
-        outputTokens: data.outputTokens,
+        inputTokens: data.usageComplete === false ? null : data.modelUsage?.length ? data.modelUsage.reduce((n, row) => n + row.inputTokens, 0) : data.inputTokens || null,
+        outputTokens: data.usageComplete === false ? null : data.modelUsage?.length ? data.modelUsage.reduce((n, row) => n + row.outputTokens, 0) : data.outputTokens || null,
         billedToPlatform: data.billedToPlatform ?? true,
         // Cost is derived here rather than at each call site so every path
         // through the app prices consistently. Unknown models stay null - the
         // quota code treats null as "unknown", not as free.
-        costUsd: money(
+        costUsd: data.usageComplete === false ? null : money(
           data.modelUsage?.length
             ? data.modelUsage.reduce<number | null>((total, usage) => {
                 const cost = estimateCostUsd(usage.model, usage);
                 return total === null || cost === null ? null : total + cost;
               }, 0)
-            : data.model && data.inputTokens != null && data.outputTokens != null
+            : data.model && (data.inputTokens || data.outputTokens) && data.inputTokens != null && data.outputTokens != null
             ? estimateCostUsd(data.model, {
                 inputTokens: data.inputTokens,
                 outputTokens: data.outputTokens,

@@ -24,8 +24,8 @@ describe('requirement-aware AI candidates', () => {
     expect(result.complete).toBe(false);
     expect(result.issues.map(issue => issue.ruleId)).toEqual(['house', 'negative']);
   });
-  it('rejects contradicting DC voltage before generation', () => {
-    expect(() => createRequirementContext({ systemVoltage: 12, requirements: { dcVoltage: 48 } })).toThrow('contradicts');
+  it('syncs stale saved requirements to the manually selected project voltage', () => {
+    expect(createRequirementContext({ systemVoltage: 24, requirements: { dcVoltage: 12 } }).requirements.dcVoltage).toBe(24);
   });
   it('does not count excluded equipment as required', () => {
     expect(extractDesignRequirements('battery without solar panels and no inverter', 12).equipment.map(item => item.type)).toEqual(['battery']);

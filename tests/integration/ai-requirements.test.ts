@@ -81,10 +81,14 @@ describe("Requirement-aware AI endpoints", () => {
     expect(mocks.create).toHaveBeenCalledTimes(3);
     expect(JSON.stringify(mocks.create.mock.calls[1][0].messages[1].content)).toContain('Requires 2 battery');
   });
-  it.each(['/api/ai-generate-system', '/api/ai-generate-system-stream'])('rejects voltage contradictions without any model call at %s', async endpoint => {
+  it.each(['/api/ai-generate-system', '/api/ai-generate-system-stream'])('syncs saved requirements to project voltage at %s', async endpoint => {
+    const completion = await mocks.create({});
+    mocks.create.mockImplementation(async body => body.stream ? (async function* () { yield {choices:[{delta:{content:completion.choices[0].message.content},finish_reason:'stop'}],usage:completion.usage}; })() : completion);
     const response = await fetch(`${baseUrl}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: 'battery', systemVoltage: 12, requirements: { dcVoltage: 48 } }) });
-    expect(response.status).toBe(422);
-    expect(mocks.create).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain('\"dcVoltage\":12');
+    expect(mocks.create).toHaveBeenCalled();
   });
   it('keeps supplied AI Wire equipment unchanged even when the provider returns replacement equipment', async () => {
     const components = [{ id: 'manual-battery', type: 'battery', name: 'My battery', x: 25, y: 75, properties: { voltage: 24, capacity: 300, note: 'manual' } }];

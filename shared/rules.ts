@@ -1,3 +1,4 @@
+import { dataConnectionError } from './data-connections';
 import { DEVICE_DEFINITIONS } from "./device-definitions";
 
 export interface WiringRule {
@@ -118,6 +119,8 @@ export function validateConnection(
     toTermId: string,
     wire: any = {}
 ): ValidationResult {
+    const dataError = dataConnectionError(fromComp, fromTermId, toComp, toTermId);
+    if (dataError) return { valid: false, message: dataError, severity: "error" };
     for (const rule of RULES) {
         const result = rule.validate(fromComp, fromTermId, toComp, toTermId, wire);
         if (!result.valid) return result;

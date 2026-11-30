@@ -13,7 +13,7 @@ import { redactSecrets } from "./key-vault";
 // and the old free OpenRouter Nemotron backup failed 21 of 21 of them. On
 // core-designs (2 passes) low-effort gemini-3.8-flash scored median 89 in
 // 15-78s; low-effort gpt-5.5 scored median 32, and Nemotron 44.
-export const AI_FALLBACK_MODEL = "gemini-3.8-flash";
+export const AI_FALLBACK_MODEL = process.env.AI_FALLBACK_MODEL?.trim() || "gemini-3.8-flash";
 export const AI_FALLBACK_REASONING_EFFORT = "low";
 // Healthy Gemini runs went silent for up to 86s before the first token, so
 // the old 90s limit was cutting off normal answers. 180s gives slow-but-healthy
@@ -75,6 +75,8 @@ export class AISession {
   private usage: ModelUsage[] = [];
   private attempts: any[] = [];
   private abortCause?: string;
+  private lastError?: string;
+  private usageComplete = true;
 
   constructor(model: string, private onFallback?: (event: FallbackEvent) => void) {
     this.model = this.primaryModel = model;
@@ -84,8 +86,9 @@ export class AISession {
     return {
       model: this.model,
       provider: inferProvider(this.model),
+      usageComplete: this.usageComplete,
       modelUsage: this.usage.map(row => ({ ...row })),
-      aiRouting: { primaryModel: this.primaryModel, servedModel: this.attempts.at(-1)?.servedModel ?? this.model, usedFallback: this.usedFallback, primaryFailure: this.primaryFailure, abortCause: this.signal?.reason?.abortCause ?? this.abortCause, attempts: this.attempts.map(row => ({ ...row })) },
+      aiRouting: { primaryModel: this.primaryModel, servedModel: this.attempts.at(-1)?.servedModel ?? this.model, usedFallback: this.usedFallback, primaryFailure: this.primaryFailure, failure: this.lastError, fallbackProvider: inferProvider(AI_FALLBACK_MODEL), fallbackIsIndependent: inferProvider(AI_FALLBACK_MODEL) !== inferProvider(this.primaryModel), abortCause: this.signal?.reason?.abortCause ?? this.abortCause, attempts: this.attempts.map(row => ({ ...row })) },
     };
   }
 
@@ -132,7 +135,7 @@ export class AISession {
     if (this.signal?.aborted) return false;
     if (this.deadline !== undefined && this.deadline - Date.now() < AI_FALLBACK_MIN_MS) return false;
     if (this.usedFallback || !canUseAIFallback() || !shouldFallback(error)) return false;
-    this.primaryFailure = redactSecrets(describeAIError(error));
+    this.primaryFailure = redactSecrets(describeAIError(error as any));
     this.model = AI_FALLBACK_MODEL;
     this.usedFallback = true;
     const event: FallbackEvent = { primaryModel: this.primaryModel, model: this.model, provider: inferProvider(this.model), reason: this.primaryFailure };
@@ -149,7 +152,7 @@ export class AISession {
   }
 
   private body(body: ChatCompletionCreateParamsNonStreaming | ChatCompletionCreateParamsStreaming) {
-    if (!this.usedFallback) return { ...body, model: this.model };
+    if (!this.usedFallback) return { ...body, model: this.model, ...(body.stream ? { stream_options: { include_usage: true } } : {}) };
     // The backup only gets the time the primary left, so think briefly. This
     // also makes it a real second chance when it is the same model as the
     // primary. It can see images, so the iteration picture is kept.
@@ -174,8 +177,9 @@ export class AISession {
     };
     touch();
     this.abortCause = undefined;
+    this.lastError = undefined;
     const payload = this.body(body) as any;
-    const attempt = { model: this.model, startedAt: new Date().toISOString(), durationMs: 0, streaming: Boolean(body.stream), settings: { maxCompletionTokens: payload.max_completion_tokens ?? null, reasoningEffort: payload.reasoning_effort ?? null, reasoning: payload.reasoning ?? null }, finishReason: undefined as string | undefined, servedModel: undefined as string | undefined, abortCause: undefined as string | undefined };
+    const attempt = { model: this.model, startedAt: new Date().toISOString(), durationMs: 0, streaming: Boolean(body.stream), settings: { maxCompletionTokens: payload.max_completion_tokens ?? null, reasoningEffort: payload.reasoning_effort ?? null, reasoning: payload.reasoning ?? null }, finishReason: undefined as string | undefined, servedModel: undefined as string | undefined, abortCause: undefined as string | undefined, usageReported: false };
     this.attempts.push(attempt);
     const started = Date.now();
     const classifyError = (error: any) => {
@@ -226,11 +230,15 @@ export class AISession {
       const model = this.model;
       try {
         const result = await this.request(body);
+        const attempt = this.attempts.at(-1);
+        if (attempt) attempt.usageReported = Boolean(result.usage);
+        if (result.usage) this.recordUsage(model, result.usage.prompt_tokens ?? 0, result.usage.completion_tokens ?? 0);
+        else this.usageComplete = false;
         if (result.error) throw providerError(result.error);
         if (!result.choices?.[0]?.message?.content) throw providerError({ message: "AI provider returned an empty response", code: 502 });
-        this.recordUsage(model, result.usage?.prompt_tokens ?? 0, result.usage?.completion_tokens ?? 0);
         return result;
       } catch (error) {
+        this.lastError = redactSecrets(describeAIError(error as any));
         if (this.switchToFallback(error)) continue;
         throw this.failure(error);
       }
@@ -241,26 +249,34 @@ export class AISession {
     for (;;) {
       const model = this.model;
       let publishedContent = false;
+      let receivedResponse = false;
       let promptTokens = 0;
       let completionTokens = 0;
+      let usageReported = false;
       try {
         const stream = await this.request(body);
         for await (const chunk of stream) {
           const attempt = this.attempts.at(-1);
           if (attempt) { attempt.durationMs = Date.now() - Date.parse(attempt.startedAt); attempt.servedModel = chunk.model; if (chunk.choices?.[0]?.finish_reason) attempt.finishReason = chunk.choices[0].finish_reason; }
-          if (chunk.error || chunk.choices?.some((choice: any) => choice.finish_reason === "error")) throw providerError(chunk.error);
+          receivedResponse = true;
           if (chunk.usage) {
+            usageReported = true;
+            if (attempt) attempt.usageReported = true;
             const input = chunk.usage.prompt_tokens ?? promptTokens;
             const output = chunk.usage.completion_tokens ?? completionTokens;
             this.recordUsage(model, Math.max(0, input - promptTokens), Math.max(0, output - completionTokens));
             promptTokens = input; completionTokens = output;
           }
+          if (chunk.error || chunk.choices?.some((choice: any) => choice.finish_reason === "error")) throw providerError(chunk.error);
           if (chunk.choices?.some((choice: any) => choice.delta?.content)) publishedContent = true;
           yield chunk;
         }
+        if (receivedResponse && !usageReported) this.usageComplete = false;
         if (!publishedContent) throw providerError({ message: "AI provider returned an empty stream", code: 502 });
         return;
       } catch (error) {
+        if (receivedResponse && !usageReported) this.usageComplete = false;
+        this.lastError = redactSecrets(describeAIError(error as any));
         if (this.signal?.aborted) { this.abortCause = this.signal.reason?.abortCause ?? 'client-cancelled'; Object.assign(error as object, { abortCause: this.abortCause }); }
         if (this.switchToFallback(error)) {
           // Let the route restart this iteration, clearing its partial JSON.

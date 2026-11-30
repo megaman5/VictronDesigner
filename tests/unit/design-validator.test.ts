@@ -819,12 +819,12 @@ describe('Design Validator', () => {
         .validate()
         .issues.filter(i => i.message.includes('voltage mismatch'));
 
-    it('flags a custom part that cannot run at the system voltage', () => {
+    it('does not assume an unconnected custom part shares the main voltage', () => {
       const components = [
         createComponent('bat1', 'battery', 100, 100, { voltage: 48 }),
         customPart([12]),
       ];
-      expect(voltageIssues(components, 48)).toHaveLength(1);
+      expect(voltageIssues(components, 48)).toHaveLength(0);
     });
 
     it('accepts a dual-voltage custom part that includes the system voltage', () => {

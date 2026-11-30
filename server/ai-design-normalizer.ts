@@ -1,5 +1,6 @@
 import type { SchematicComponent, Wire } from "@shared/schema";
 import { getComponentTerminals, type Terminal } from "../client/src/lib/terminal-config";
+import { wireGaugeAreaMm2 } from "../shared/wire-calculator";
 import { analyzeElectricalDesign } from "../shared/electrical-analysis";
 import { restoreWireLengths } from "./ai/wire-lengths";
 import { solveDcWireCurrents } from "../client/src/lib/dc-current-solver";
@@ -64,7 +65,6 @@ const INTERCHANGEABLE_SLOTS = new Set([
   "busbar-positive",
   "busbar-negative",
   "lynx-power-in",
-  "lynx-distributor",
   "dc-panel",
   "ac-panel",
 ]);
@@ -120,7 +120,7 @@ export function normalizeAIDesign(
   componentsIn: SchematicComponent[],
   wiresIn: Wire[],
   systemVoltage: number,
-  lengths?: { existingWires: Wire[]; allowWireLengthChanges?: boolean }
+  lengths?: { existingWires: Wire[]; allowWireLengthChanges?: boolean; wireUnits?: "awg" | "metric" }
 ): NormalizedDesign {
   const components = componentsIn.map(c => ({ ...c }));
   const repairs: DesignRepair[] = [];
@@ -166,7 +166,7 @@ export function normalizeAIDesign(
     if (Number(c.properties?.maxPVVoltage) > 0) continue;
 
     const model = String(c.properties?.model ?? "");
-    const match = model.match(/^(\d+)\s*\|\s*\d+$/);
+    const match = model.match(/^(\d+)\s*[|/]\s*\d+$/);
     if (!match) continue;
 
     const derived = Number(match[1]);
@@ -211,8 +211,9 @@ export function normalizeAIDesign(
       const terminals = terminalsFor.get(compId);
 
       // Unknown component is a different problem; leave it for the validator.
-      if (!comp || !terminals || terminals.length === 0) continue;
+      if (!comp || comp.type === "custom" || !terminals || terminals.length === 0) continue;
       if (terminals.some(t => t.id === termId)) continue;
+      if (["gx-touch", "tank-sender"].includes(comp.type) || /ve-|data|remote|tank|sensor|hdmi|usb/i.test(String(termId))) continue;
 
       const otherEndId = end === "from" ? wire.toComponentId : wire.fromComponentId;
       const replacement = pickReplacement(
@@ -260,10 +261,16 @@ export function normalizeAIDesign(
 
     // calculateWireSize already returns the gauge with an " AWG" suffix
     const recommended = stripAwg(calc.recommendedGauge);
-    if (recommended && recommended !== stripAwg(wire.gauge)) {
+    if (recommended && (recommended !== stripAwg(wire.gauge) || lengths?.wireUnits === "metric")) {
       const before = wire.gauge;
-      wire.gauge = `${recommended} AWG`;
+      const existingArea = wireGaugeAreaMm2(wire.gauge), recommendedArea = wireGaugeAreaMm2(`${recommended} AWG`);
+      if (existingArea && recommendedArea && existingArea >= recommendedArea && lengths?.wireUnits !== "metric") continue;
+      const metric = lengths?.wireUnits === "metric" || /mm[²2]/i.test(wire.gauge ?? "");
+      const requiredArea = Math.max(existingArea ?? 0, recommendedArea ?? 0);
+      const metricArea = requiredArea && [0.5, 0.75, 1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240].find(area => area >= requiredArea);
+      wire.gauge = metric && metricArea ? `${metricArea} mm²` : `${recommended} AWG`;
       wire.current = current;
+      if (wire.gauge === before) continue;
       repairs.push({
         kind: "gauge-resized",
         wireId: wire.id,

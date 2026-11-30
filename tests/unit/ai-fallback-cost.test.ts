@@ -10,6 +10,19 @@ import { AI_FALLBACK_MODEL } from "../../server/ai/fallback";
 describe("Fallback cost accounting", () => {
   beforeEach(() => { mocks.values.mockReset(); mocks.values.mockReturnValue({ returning: async () => [{ id: "log" }] }); });
   const common = { visitorId: "visitor", action: "generate-system", prompt: "test", systemVoltage: 12, success: true, durationMs: 100, model: AI_FALLBACK_MODEL };
+  it("keeps missing usage unknown instead of reporting a free request", async () => {
+    await observabilityStorage.logAIRequest({...common,inputTokens:0,outputTokens:0,modelUsage:[]});
+    expect(mocks.values.mock.calls[0][0]).toMatchObject({inputTokens:null,outputTokens:null,costUsd:null});
+  });
+  it("uses provider totals even when an edit route did not count its tokens", async () => {
+    await observabilityStorage.logAIRequest({...common,inputTokens:0,outputTokens:0,modelUsage:[{model:common.model,inputTokens:321,outputTokens:123}]});
+    expect(mocks.values.mock.calls[0][0]).toMatchObject({inputTokens:321,outputTokens:123});
+  });
+  it("keeps partial usage totals unknown while retaining known subtotals for debugging", async () => {
+    await observabilityStorage.logAIRequest({...common,usageComplete:false,modelUsage:[{model:common.model,inputTokens:321,outputTokens:123}]});
+    expect(mocks.values.mock.calls[0][0]).toMatchObject({inputTokens:null,outputTokens:null,costUsd:null});
+    expect(mocks.values.mock.calls[0][0].response._debug.modelUsage[0].inputTokens).toBe(321);
+  });
   it("prices the backup's own tokens", async () => {
     const usage = { model: AI_FALLBACK_MODEL, inputTokens: 100, outputTokens: 100 };
     await observabilityStorage.logAIRequest({ ...common, inputTokens: 100, outputTokens: 100, modelUsage: [usage] });

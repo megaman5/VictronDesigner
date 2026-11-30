@@ -135,14 +135,16 @@ interface AuthUser {
 }
 
 function normalizeEditorDocument(next: DesignDocument, previous: DesignDocument): DesignDocument {
+  if (next.systemVoltage !== previous.systemVoltage) return { ...next, requirements: next.requirements ? { ...next.requirements, dcVoltage: next.systemVoltage } : undefined };
   if (next.components === previous.components && next.wires === previous.wires) return next;
   if (next.wires === previous.wires && next.components.length === previous.components.length && next.components.every((component, index) => {
     const { x, y, ...equipment } = component;
     const { x: oldX, y: oldY, ...oldEquipment } = previous.components[index];
     return JSON.stringify(equipment) === JSON.stringify(oldEquipment);
   })) return next;
+  if (new Set(findBatteryBanks(next.components, next.wires).map(bank => bank.bankVoltage)).size > 1) return next;
   const systemVoltage = inferSystemVoltage(next.components, next.wires);
-  return systemVoltage === next.systemVoltage ? next : { ...next, systemVoltage };
+  return systemVoltage === next.systemVoltage ? next : { ...next, systemVoltage, requirements: next.requirements ? { ...next.requirements, dcVoltage: systemVoltage } : undefined };
 }
 
 export default function SchematicDesigner() {
@@ -308,6 +310,13 @@ export default function SchematicDesigner() {
   const { document: designDocument, sequence: documentSequence, setComponents, setWires, setSystemVoltage,
     replaceDocument, updateDocument, undo, redo, canUndo, canRedo, undoLabel, redoLabel, beginTransaction, endTransaction } = useDesignDocument(initializeState, normalizeEditorDocument);
   const { components, wires, systemVoltage } = designDocument;
+  const requestedWireUnits = (designDocument.requirements as DesignRequirements | undefined)?.wireUnits;
+  useEffect(() => {
+    if (requestedWireUnits === 'metric') {
+      setWireGaugeFormat('metric');
+      setLengthUnit('m');
+    }
+  }, [requestedWireUnits]);
   const recoveryDocumentRef=useRef(designDocument);
   recoveryDocumentRef.current=designDocument;
   const aiGenerationController = useRef<AbortController | null>(null);
@@ -795,7 +804,8 @@ export default function SchematicDesigner() {
                 id: wire.id || `wire-${Date.now()}-${index}-${Math.random().toString(36).substr(2, 9)}`,
               }));
 
-              if (applyAIChanges({ components: data.components || [], wires: wiresWithIds, systemVoltage,
+              if (data.requirements?.wireUnits === "metric") { setWireGaugeFormat("metric"); setLengthUnit("m"); }
+              if (applyAIChanges({ components: data.components || [], wires: wiresWithIds, systemVoltage: data.systemVoltage ?? systemVoltage,
                 requirements: data.requirements })) {
                 toast(aiResultNotice(data, 'Design'));
               }
@@ -1665,6 +1675,8 @@ export default function SchematicDesigner() {
         'busbar-positive': { voltage: systemVoltage },
         'busbar-negative': { voltage: systemVoltage },
         cerbo: { voltage: systemVoltage },
+        'gx-touch': { model: 'GX Touch 50' },
+        'tank-sender': { sensorType: 'resistive' },
         smartshunt: { voltage: systemVoltage },
         'shore-power': { voltage: 120, maxAmps: 30 },
         'transfer-switch': { switchType: 'manual', priority: 'source1' },
@@ -1812,7 +1824,7 @@ export default function SchematicDesigner() {
 
   const handleClearAll = () => {
     // Clear all components and wires
-    updateDocument(previous => ({ ...previous, components: [], wires: [] }), { label: "clear canvas" });
+    updateDocument(previous => ({ ...previous, components: [], wires: [], metadata: { name: "Untitled design" }, requirements: undefined }), { label: "clear canvas" });
     setSelectedComponent(null);
     setSelectedWire(null);
     setWireCalculations({});
@@ -1865,7 +1877,9 @@ export default function SchematicDesigner() {
     const t2 = wireData.toTerminal.type;
 
     // Check for AC wire polarities first (hot, neutral, ground)
-    if (t1.includes("hot") || t2.includes("hot") || t1 === "hot" || t2 === "hot") {
+    if (t1 === "data" && t2 === "data") {
+      polarity = "ground"; // Saved data cables use this color; terminals determine their domain.
+    } else if (t1.includes("hot") || t2.includes("hot") || t1 === "hot" || t2 === "hot") {
       polarity = "hot";
     } else if (t1.includes("neutral") || t2.includes("neutral") || t1 === "neutral" || t2 === "neutral") {
       polarity = "neutral";
@@ -1941,7 +1955,7 @@ export default function SchematicDesigner() {
       toTerminal: wireData.toTerminal.id,
       polarity,
       length: wireLength,
-      gauge: calculatedGauge,
+      gauge: t1 === "data" && t2 === "data" ? "Data cable" : calculatedGauge,
     };
 
     setWires(prev => [...prev, newWire]);

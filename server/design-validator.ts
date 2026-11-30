@@ -1,3 +1,4 @@
+import { dcVoltageIssues } from '../shared/dc-voltage-domains';
 import type { SchematicComponent, Wire } from "@shared/schema";
 import { TERMINAL_CONFIGS, getComponentTerminals, getComponentDimensions } from "../client/src/lib/terminal-config";
 import { getWireAmpacity, getACVoltage, calculateInverterDCInput } from "./wire-calculator";
@@ -305,7 +306,9 @@ export class DesignValidator {
         
         // Any overcurrent protection counts: a fuse of any family, a DC
         // breaker, or a Lynx module with a built-in fuse holder.
-        if (otherComp && DC_PROTECTION_TYPES.has(otherComp.type)) {
+        const otherTerminal = wire.fromComponentId === battery.id ? wire.toTerminal : wire.fromTerminal;
+        const fusedPort = otherComp?.type !== "lynx-distributor" || /^fuse-[1-4]$/.test(otherTerminal ?? "");
+        if (otherComp && DC_PROTECTION_TYPES.has(otherComp.type) && fusedPort) {
           hasImmediateFuse = true;
           fusedWireId = wire.id;
 
@@ -348,7 +351,11 @@ export class DesignValidator {
         }
       }
 
-      if (!hasImmediateFuse && posWires.length > 0) {
+      if (posWires.some(w => {
+        const other = this.components.find(c => c.id === (w.fromComponentId === battery.id ? w.toComponentId : w.fromComponentId));
+        const terminal = w.fromComponentId === battery.id ? w.toTerminal : w.fromTerminal;
+        return !other || !DC_PROTECTION_TYPES.has(other.type) || (other.type === "lynx-distributor" && !/^fuse-[1-4]$/.test(terminal ?? ""));
+      })) {
         // Point at a real part: the family and rating that suit this circuit,
         // rather than implying every system needs a 400A Class T.
         const mainCurrent = Math.max(
@@ -621,10 +628,11 @@ export class DesignValidator {
    */
   private validateBypassedDevices(): void {
     const parent = new Map<string, string>();
+    const graph = new Map<string, Array<{to:string;wireId?:string}>>();
     const find = (x: string): string => { while (parent.has(x) && parent.get(x) !== x) x = parent.get(x)!; return x; };
-    const join = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+    const join = (a: string, b: string, wireId?: string) => { graph.set(a, [...(graph.get(a) ?? []), {to:b,wireId}]); graph.set(b, [...(graph.get(b) ?? []), {to:a,wireId}]); const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
     const key = (id: string, terminal?: string) => `${id}:${terminal ?? ""}`;
-    for (const w of this.wires) join(key(w.fromComponentId, w.fromTerminal), key(w.toComponentId, w.toTerminal));
+    for (const w of this.wires) join(key(w.fromComponentId, w.fromTerminal), key(w.toComponentId, w.toTerminal), w.id);
     // Terminals that are one conductor inside the part.
     const joined = (id: string, terminals: string[]) => terminals.slice(1).forEach(t => join(key(id, terminals[0]), key(id, t)));
     const series: Array<{ comp: SchematicComponent; a: string; b: string }> = [];
@@ -647,13 +655,24 @@ export class DesignValidator {
     for (const { comp, a, b } of series) {
       if (reported.has(comp.id) || find(key(comp.id, a)) !== find(key(comp.id, b))) continue;
       reported.add(comp.id);
+      const queue = [{node:key(comp.id,a), wires:[] as string[]}];
+      const visited = new Set<string>();
+      let bypassWireIds: string[] = [];
+      while (queue.length) {
+        const entry = queue.shift()!;
+        if (entry.node === key(comp.id,b)) { bypassWireIds = entry.wires; break; }
+        if (visited.has(entry.node)) continue;
+        visited.add(entry.node);
+        for (const edge of graph.get(entry.node) ?? []) queue.push({node:edge.to,wires:edge.wireId ? [...entry.wires,edge.wireId] : entry.wires});
+      }
       const measures = comp.type === "smartshunt" || (comp.type === "lynx-shunt" && a.includes("neg")) || (comp.type === "lynx-smart-bms" && a.includes("neg"));
       this.issues.push({
         severity: "error",
         category: "electrical",
         message: `"${this.getComponentName(comp.id)}" is bypassed: its "${a}" and "${b}" sides are wired together outside it, so current flows around it${measures ? " and it cannot measure it" : comp.type === "switch" || comp.type === "battery-protect" ? " and it cannot disconnect anything" : " and it cannot protect the wire"}.`,
         componentIds: [comp.id],
-        suggestion: `Remove the extra wire that joins the "${a}" side to the "${b}" side; current must pass through the part, not around it.`,
+        wireIds: bypassWireIds,
+        suggestion: `Inspect bypass path wires ${bypassWireIds.join(", ")}. Remove the extra wire that joins the "${a}" side to the "${b}" side; current must pass through the part, not around it.`,
       });
     }
   }
@@ -820,23 +839,24 @@ export class DesignValidator {
         });
       }
 
-      if (maxCurrent > 0) {
+      const maxPVCurrent = Number(mppt.properties?.maxPVShortCircuitCurrent ?? mppt.properties?.maxPVCurrent);
+      if (maxPVCurrent > 0) {
         // Check PV current limit (Isc is typically 1.1x Imp, but we'll use Imp)
         // MPPT maxCurrent is the output current, but PV input current can be higher due to efficiency
         // For safety, we'll check if panel current exceeds MPPT maxCurrent
-        if (totalPVCurrent > maxCurrent * 1.1) {
+        if (totalPVCurrent > maxPVCurrent) {
           this.issues.push({
             severity: "error",
             category: "electrical",
-            message: `MPPT "${mppt.name}" PV current exceeded: ${totalPVCurrent.toFixed(1)}A PV exceeds maximum ${maxCurrent}A output`,
+            message: `MPPT "${mppt.name}" PV current exceeded: ${totalPVCurrent.toFixed(1)}A PV exceeds maximum ${maxPVCurrent}A PV input`,
             componentIds: [mppt.id, ...connectedPanels.map(p => p.id)],
-            suggestion: `Reduce number of panels in parallel or use an MPPT with higher current rating (e.g., ${Math.ceil(totalPVCurrent / 1.1)}A or higher)`,
+            suggestion: `Reduce number of panels in parallel or use an MPPT with higher current rating (e.g., ${Math.ceil(totalPVCurrent)}A or higher)`,
           });
-        } else if (totalPVCurrent > maxCurrent * 0.9) {
+        } else if (totalPVCurrent > maxPVCurrent * 0.9) {
           this.issues.push({
             severity: "warning",
             category: "electrical",
-            message: `MPPT "${mppt.name}" PV current near limit: ${totalPVCurrent.toFixed(1)}A PV is close to maximum ${maxCurrent}A output`,
+            message: `MPPT "${mppt.name}" PV current near limit: ${totalPVCurrent.toFixed(1)}A PV is close to maximum ${maxPVCurrent}A PV input`,
             componentIds: [mppt.id, ...connectedPanels.map(p => p.id)],
             suggestion: `Consider using an MPPT with higher current rating for safety margin`,
           });
@@ -906,113 +926,7 @@ export class DesignValidator {
   }
 
   private validateVoltageMismatches(): void {
-    // Get system voltage. For batteries wired in series (e.g. 2x12V = 24V), the
-    // reference is the bank voltage, not a single battery's nominal voltage.
-    const banks = findBatteryBanks(this.components, this.wires);
-    const seriesBank = banks.find(b => b.isSeries);
-    const seriesBatteryIds = new Set(
-      banks.filter(b => b.isSeries).flatMap(b => b.batteryIds)
-    );
-    const battery = this.components.find(c => c.type === "battery");
-    const singleBatteryVoltage = battery?.properties?.voltage as number | undefined;
-    const effectiveBatteryVoltage = seriesBank ? seriesBank.bankVoltage : singleBatteryVoltage;
-    const systemVoltage = effectiveBatteryVoltage || this.systemVoltage;
-
-    if (!systemVoltage) return; // Can't validate without a reference voltage
-
-    const mismatchedComponents: string[] = [];
-
-    // Check all DC components that have voltage properties
-    // AC loads and AC panels use AC voltage (110V/120V/220V/230V), not DC system voltage
-    // Solar panels use PV voltage (Vmp), not DC system voltage - they're converted by MPPT
-    // Shore power is AC, not DC
-    this.components.forEach(comp => {
-      // Skip AC loads and AC panels - they use AC voltage, not DC system voltage
-      if (comp.type === "ac-load" || comp.type === "ac-panel") return;
-      
-      // Skip battery itself
-      if (comp.type === "battery") return;
-      
-      // Skip solar panels - they use PV voltage (Vmp), not DC system voltage
-      // The MPPT controller converts PV voltage to system voltage
-      if (comp.type === "solar-panel") return;
-      
-      // Skip shore power - it's AC, not DC
-      if (comp.type === "shore-power") return;
-
-      const compatibleVoltages = this.getDcVoltageCompatibility(comp);
-
-      // Skip components with no declared DC voltage requirement (includes
-      // custom components with no supportedVoltages declared).
-      if (!compatibleVoltages) return;
-
-      // Check system voltage is one this component can actually run at
-      if (!compatibleVoltages.includes(systemVoltage)) {
-        mismatchedComponents.push(comp.id);
-      }
-    });
-
-    if (mismatchedComponents.length > 0) {
-      const componentNames = mismatchedComponents.map(id => this.getComponentName(id)).join(", ");
-      this.issues.push({
-        severity: "error",
-        category: "electrical",
-        message: `${mismatchedComponents.length} component(s) have voltage mismatch: ${componentNames}`,
-        componentIds: mismatchedComponents,
-        suggestion: `All DC components should match system voltage (${systemVoltage}V DC). Update component properties to ${systemVoltage}V or adjust system voltage.`,
-      });
-    }
-
-    // Also check for components connected via wires that have mismatched voltages
-    // Only check DC-to-DC connections (AC connections are separate)
-    this.wires.forEach(wire => {
-      const fromComp = this.components.find(c => c.id === wire.fromComponentId);
-      const toComp = this.components.find(c => c.id === wire.toComponentId);
-      
-      if (!fromComp || !toComp) return;
-
-      // Skip AC wires (hot/neutral/ground) - they operate at AC voltage, not DC
-      if (wire.polarity === "hot" || wire.polarity === "neutral" || wire.polarity === "ground") return;
-      
-      // Skip if either component is an AC load, AC panel, or shore power (all AC)
-      if (fromComp.type === "ac-load" || fromComp.type === "ac-panel" || fromComp.type === "shore-power" ||
-          toComp.type === "ac-load" || toComp.type === "ac-panel" || toComp.type === "shore-power") return;
-
-      // Skip PV wires (pv-positive/pv-negative) - solar panels use PV voltage (Vmp), not DC system voltage
-      // PV voltage is converted by MPPT controller to system voltage
-      if (wire.fromTerminal?.includes("pv-") || wire.toTerminal?.includes("pv-")) return;
-
-      // Skip if either component is a solar panel (PV voltage) or MPPT (handles PV-to-DC conversion)
-      if (fromComp.type === "solar-panel" || toComp.type === "solar-panel" ||
-          fromComp.type === "mppt" || toComp.type === "mppt") return;
-
-      // Skip series-bank batteries: an individual 12V battery in a 24V series
-      // string legitimately has a different nominal voltage than the rest of the
-      // system (and the series link itself connects + to -).
-      if (seriesBatteryIds.has(fromComp.id) || seriesBatteryIds.has(toComp.id)) return;
-
-      const fromVoltages = this.getDcVoltageCompatibility(fromComp);
-      const toVoltages = this.getDcVoltageCompatibility(toComp);
-
-      // Skip if either side has no declared DC voltage requirement (includes
-      // custom components with no supportedVoltages declared).
-      if (!fromVoltages || !toVoltages) return;
-
-      // Compatible as long as the two sides share at least one common
-      // voltage - a 12/24V custom charger is fine wired to a 24V-only device.
-      const compatible = fromVoltages.some(v => toVoltages.includes(v));
-      if (!compatible) {
-        const label = (vs: number[]) => vs.length === 1 ? `${vs[0]}V DC` : `${vs.join('/')}V DC`;
-        this.issues.push({
-          severity: "error",
-          category: "electrical",
-          message: `Voltage mismatch: ${this.getComponentName(fromComp.id)} (${label(fromVoltages)}) connected to ${this.getComponentName(toComp.id)} (${label(toVoltages)})`,
-          componentIds: [fromComp.id, toComp.id],
-          wireId: wire.id,
-          suggestion: `These must share a common DC voltage. Update one or both components (or the custom part's supported-voltage list) so they match.`,
-        });
-      }
-    });
+    this.issues.push(...dcVoltageIssues(this.components, this.wires));
   }
 
   /**
@@ -1423,6 +1337,9 @@ export class DesignValidator {
     };
 
     this.wires.forEach(wire => {
+      const from = this.components.find(c => c.id === wire.fromComponentId), to = this.components.find(c => c.id === wire.toComponentId);
+      if (from && to && getComponentTerminals(from.type, from.properties).some(t => t.id === wire.fromTerminal && t.type === 'data') && getComponentTerminals(to.type, to.properties).some(t => t.id === wire.toTerminal && t.type === 'data')) return;
+
       if (!wire.gauge) {
         this.issues.push({
           severity: "error",
@@ -2909,10 +2826,10 @@ export class DesignValidator {
       bottom: comp2.y + dims2.height,
     };
 
-    return !(rect1.right < rect2.left ||
-             rect1.left > rect2.right ||
-             rect1.bottom < rect2.top ||
-             rect1.top > rect2.bottom);
+    return !(rect1.right <= rect2.left ||
+             rect1.left >= rect2.right ||
+             rect1.bottom <= rect2.top ||
+             rect1.top >= rect2.bottom);
   }
 
   private componentsTooClose(comp1: SchematicComponent, comp2: SchematicComponent): boolean {
@@ -2931,7 +2848,7 @@ export class DesignValidator {
               (comp1.type === pair.type2 && comp2.type === pair.type1)
     );
     
-    if (isAllowedPair) {
+    if (isAllowedPair || (comp1.type.startsWith("lynx-") && comp2.type.startsWith("lynx-"))) {
       return false; // Don't warn about these pairs being close
     }
     
@@ -3304,36 +3221,13 @@ export class DesignValidator {
       }
     });
 
-    // Check DC loads vs battery capacity
-    if (battery && systemVoltage) {
-      const batteryCapacity = (battery.properties?.capacity as number || 0);
-      const batteryWh = batteryCapacity * systemVoltage;
-      
-      // Calculate peak DC load current
-      const peakDCCurrent = totalDCLoads / systemVoltage;
-      
-      // Check if loads exceed battery capacity (assuming 50% depth of discharge)
-      const usableCapacity = batteryWh * 0.5; // 50% DOD for safety
-      const loadEnergyPerHour = totalDCLoads; // watts = watt-hours per hour
-      const hoursAtFullLoad = usableCapacity / loadEnergyPerHour;
-      
-      if (loadEnergyPerHour > 0 && hoursAtFullLoad < 1) {
-        this.issues.push({
-          severity: "error",
-          category: "electrical",
-          message: `DC loads (${totalDCLoads}W) exceed usable battery capacity (${usableCapacity.toFixed(0)}Wh usable from ${batteryWh.toFixed(0)}Wh total)`,
-          componentIds: this.components.filter(c => c.type === "dc-load").map(c => c.id),
-          suggestion: `Reduce DC loads or increase battery capacity. Current battery provides ${hoursAtFullLoad.toFixed(1)} hours at full load.`,
-        });
-      } else if (hoursAtFullLoad < 4) {
-        this.issues.push({
-          severity: "warning",
-          category: "electrical",
-          message: `DC loads (${totalDCLoads}W) will drain battery quickly (${hoursAtFullLoad.toFixed(1)} hours at full load)`,
-          componentIds: this.components.filter(c => c.type === "dc-load").map(c => c.id),
-          suggestion: `Consider increasing battery capacity or reducing loads for longer runtime.`,
-        });
-      }
+    // Runtime is an energy estimate, not a peak-current or safety limit. A
+    // short-duration motor may correctly have less than one hour at full duty.
+    for (const voltage of Array.from(new Set(findBatteryBanks(this.components, this.wires).map(bank => bank.bankVoltage)))) {
+      const banks = findBatteryBanks(this.components, this.wires).filter(bank => bank.bankVoltage === voltage);
+      const watts = this.components.filter(c => c.type === "dc-load" && Number(c.properties?.voltage ?? this.systemVoltage) === voltage).reduce((sum, c) => sum + Number(c.properties?.watts ?? c.properties?.power ?? 0), 0);
+      const energyWh = banks.reduce((sum, bank) => sum + bank.energyWh, 0);
+      if (watts > 0 && energyWh > 0) this.issues.push({ severity: "info", category: "electrical", message: `${voltage}V bank: ${(energyWh * 0.5 / watts).toFixed(1)} hours at declared continuous DC load (${watts}W), assuming 50% usable energy.`, componentIds: banks.flatMap(bank => bank.batteryIds), suggestion: "Runtime excludes inverter loads and conversion losses. Check duty cycle, usable capacity and your required runtime separately; do not reduce peak load ratings to improve this estimate." });
     }
 
     // Check AC loads vs inverter capacity

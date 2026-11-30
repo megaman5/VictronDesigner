@@ -2,7 +2,7 @@ import type { DesignRequirements } from './design-requirements';
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-10-21.1';
+export const AI_POLICY_VERSION = '2026-11-30.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -56,7 +56,7 @@ export function candidateRank(candidate: any) {
     issues.filter((i: any) => i.severity === 'error' && i.category !== 'layout').length,
     issues.filter((i: any) => i.category === 'unresolved').length,
     issues.filter((i: any) => i.severity === 'error' && i.category === 'layout').length,
-    -(candidate.validation?.score ?? 0)];
+    -(candidate.review?.score ?? candidate.validation?.score ?? 0)];
 }
 export function prefersAICandidate(candidate: any, best: any) {
   if (!best) return true;
@@ -66,13 +66,17 @@ export function prefersAICandidate(candidate: any, best: any) {
 }
 export function candidateDecision(candidate: any, minScore = 70) {
   const issues = candidate.review?.issues ?? candidate.validation?.issues ?? [];
+  const fixedIds = new Set((candidate.requirements?.fixedEquipment ?? []).map((c: any) => c.id));
+  const blockedRating = issues.some((i: any) => i.severity === 'error' && !/connected circuit|connected custom/i.test(i.message) && /voltage mismatch|fuse.*(?:rating|undersized)|exceed.*(?:inverter|capacity)/i.test(i.message) && i.componentIds?.some((id: string) => fixedIds.has(id)));
+  if (blockedRating) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
   const repairable = issues.filter(isRepairableAIIssue);
   const unmet = candidate.requirementCheck?.issues?.length ?? 0;
   if (repairable.length || unmet) return { stop: false, reason: 'repairable-issues', continuationReasons: [...repairable.map((i: any) => i.message), ...(candidate.requirementCheck?.issues ?? []).map((i: any) => i.message)] };
+  if (issues.some((i:any) => i.category === 'layout' && i.severity === 'error')) return {stop:true,reason:'layout-needs-review',continuationReasons:[]};
   const unresolved = issues.filter((i: any) => i.category === 'unresolved');
   if (unresolved.length || issues.some((i: any) => i.severity === 'error')) return { stop: true, reason: 'unsupported-calculations', continuationReasons: [] };
   // Layout and prose requirements do not justify repeated electrical regeneration.
-  return { stop: true, reason: candidate.requirementCheck?.complete && (candidate.validation?.score ?? 0) >= minScore ? 'quality-threshold' : 'supported-checks-complete', continuationReasons: [] };
+  return { stop: true, reason: candidate.requirementCheck?.complete && (candidate.review?.score ?? candidate.validation?.score ?? 0) >= minScore ? 'quality-threshold' : 'supported-checks-complete', continuationReasons: [] };
 }
 
 /** Ignore drawing order, wire IDs, and endpoint direction, but retain multiplicity and specifications. */

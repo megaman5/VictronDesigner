@@ -209,6 +209,10 @@ export function SchematicComponent({
         );
       }
 
+      case "gx-touch":
+        return <svg width="180" height="120" viewBox="0 0 180 120"><rect x="10" y="10" width="160" height="100" rx="8" fill="#172331" stroke="#64748b" strokeWidth="3"/><rect x="22" y="22" width="136" height="68" fill="#193c59"/><text x="90" y="53" textAnchor="middle" fill="white" fontSize="13">GX TOUCH</text><text x="90" y="76" textAnchor="middle" fill="#93c5fd" fontSize="11">50 / 70</text><text x="90" y="107" textAnchor="middle" fill="white" fontSize="9">HDMI + USB POWER</text></svg>;
+      case "tank-sender":
+        return <svg width="140" height="100" viewBox="0 0 140 100"><rect x="14" y="12" width="110" height="76" rx="8" fill="#334155" stroke="#94a3b8" strokeWidth="2"/><path d="M40 28v40h38" fill="none" stroke="#7dd3fc" strokeWidth="4"/><circle cx="78" cy="68" r="9" fill="#7dd3fc"/><text x="70" y="39" textAnchor="middle" fill="white" fontSize="10">RESISTIVE</text><text x="70" y="83" textAnchor="middle" fill="white" fontSize="9">TANK SENDER</text></svg>;
       case "cerbo":
         return (
           <svg width="180" height="120" viewBox="0 0 180 120">

@@ -2319,6 +2319,7 @@ export function PropertiesPanel({ selectedComponent, selectedWire, wireCalculati
                   </div>
                 )}
 
+                {['gx-touch', 'tank-sender'].includes(selectedComponent.type) && <p className="text-sm text-muted-foreground">{selectedComponent.type === 'gx-touch' ? 'Connect HDMI and USB power to the Cerbo GX. Use the component name to identify the 50 or 70 model.' : 'Two-wire resistive sender only. Connect signal and return to the same Cerbo tank input pair; verify resistance range and calibration in the manufacturer manual.'}</p>}
                 {/* Switch / disconnect: current is calculated from the circuit, not entered */}
                 {selectedComponent.type === 'switch' && (() => {
                   const switchCurrent = getThroughCurrent(selectedComponent.id);
@@ -2341,7 +2342,7 @@ export function PropertiesPanel({ selectedComponent, selectedWire, wireCalculati
                   );
                 })()}
 
-                {!['battery', 'inverter', 'fuse', 'switch', 'mppt', 'blue-smart-charger', 'orion-dc-dc', 'battery-protect', 'phoenix-inverter', 'multiplus', 'busbar-positive', 'busbar-negative', 'ac-panel', 'dc-panel', 'smartshunt', 'shore-power', 'transfer-switch', 'solar-panel', 'alternator', 'dc-breaker', 'ac-breaker'].includes(selectedComponent.type) && (
+                {!['gx-touch', 'tank-sender', 'battery', 'inverter', 'fuse', 'switch', 'mppt', 'blue-smart-charger', 'orion-dc-dc', 'battery-protect', 'phoenix-inverter', 'multiplus', 'busbar-positive', 'busbar-negative', 'ac-panel', 'dc-panel', 'smartshunt', 'shore-power', 'transfer-switch', 'solar-panel', 'alternator', 'dc-breaker', 'ac-breaker'].includes(selectedComponent.type) && (
                   <div className="space-y-4">
                     <h3 className="text-sm font-medium">Specifications</h3>
                     <div className="space-y-2">
@@ -2385,6 +2386,7 @@ export function PropertiesPanel({ selectedComponent, selectedWire, wireCalculati
                         step="1"
                       />
                     </div>
+                    {selectedComponent.type === 'dc-load' && <div className="space-y-2"><Label htmlFor="peak-load-current">Peak / maximum duty current (A)</Label><Input id="peak-load-current" type="number" min="0" step="0.1" value={selectedComponent.properties.peakAmps ?? ''} onChange={e => onUpdateComponent?.(selectedComponent.id, {properties:{...selectedComponent.properties,peakAmps:e.target.value === '' ? undefined : Number(e.target.value)}})} /><p className="text-xs text-muted-foreground">The wire check uses the largest declared duty. Daily hours affect energy estimates separately. Motor starting transients still need manufacturer review.</p></div>}
                     {/* Daily Hours input for loads */}
                     {(selectedComponent.type === 'dc-load' || selectedComponent.type === 'ac-load') && (
                       <div className="space-y-2">

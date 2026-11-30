@@ -26,6 +26,40 @@ describe("AI fallback routing", () => {
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
+  it("requests primary stream usage, including edit-list responses", async () => {
+    mocks.primary.mockResolvedValue(chunks());
+    const session = new AISession(body.model);
+    await collect(await session.create({...body,stream:true}));
+    expect(mocks.primary.mock.calls[0][0].stream_options).toEqual({include_usage:true});
+    expect(session.metadata.modelUsage).toEqual([{model:body.model,inputTokens:10,outputTokens:5}]);
+  });
+  it("marks totals incomplete if a later completion omits usage", async () => {
+    mocks.primary.mockResolvedValueOnce(completion).mockResolvedValueOnce({choices:completion.choices});
+    const session=new AISession(body.model);await session.create(body);await session.create(body);
+    expect(session.metadata.usageComplete).toBe(false);
+    expect(session.metadata.modelUsage).toEqual([{model:body.model,inputTokens:10,outputTokens:5}]);
+  });
+  it("marks streamed usage incomplete if a later stream omits its usage chunk", async () => {
+    mocks.primary.mockResolvedValueOnce(chunks()).mockResolvedValueOnce((async function*(){yield chunk('{"ok":true}');})());
+    const session=new AISession(body.model);await collect(await session.create({...body,stream:true}));await collect(await session.create({...body,stream:true}));
+    expect(session.metadata.usageComplete).toBe(false);
+  });
+  it("counts usage returned on empty completions and error chunks before falling back", async () => {
+    mocks.primary.mockResolvedValueOnce({choices:[{message:{content:''}}],usage:{prompt_tokens:100,completion_tokens:50}});
+    const session=new AISession(body.model); await session.create(body);
+    expect(session.metadata.modelUsage.reduce((n,u)=>n+u.inputTokens,0)).toBe(110);
+    expect(session.metadata.usageComplete).toBe(true);
+    mocks.primary.mockResolvedValueOnce((async function*(){yield {error:{message:'Provider error',code:502},choices:[],usage:{prompt_tokens:100,completion_tokens:50}};})());
+    mocks.backup.mockResolvedValueOnce(chunks());
+    const streamSession=new AISession(body.model); await collect(await streamSession.create({...body,stream:true}));
+    expect(streamSession.metadata.modelUsage.reduce((n,u)=>n+u.inputTokens,0)).toBe(110);
+  });
+  it("marks reasoning-only failed attempts without usage incomplete", async () => {
+    mocks.primary.mockResolvedValueOnce((async function*(){yield {choices:[{delta:{reasoning:'Thinking'}}]};throw outage(502);})());
+    mocks.backup.mockResolvedValueOnce(chunks());
+    const session=new AISession(body.model);await collect(await session.create({...body,stream:true}));
+    expect(session.metadata.usageComplete).toBe(false);
+  });
   it("switches once, alerts once, and keeps the backup for subsequent passes", async () => {
     const notify = vi.fn(); const session = new AISession(body.model, notify);
     await session.create(body); await session.create(body);
