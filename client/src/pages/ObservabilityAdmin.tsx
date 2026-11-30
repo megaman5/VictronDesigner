@@ -1,3 +1,4 @@
+import { aiRequestOutcome, AI_REQUEST_LABELS, type AIRequestRecord } from "@shared/ai-request-outcome";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -122,6 +123,11 @@ interface SessionMetrics {
   devices: Array<{ device: string; count: number }>;
 }
 
+function AIOutcomeBadge({ log }: { log: AIRequestRecord }) {
+  const outcome = aiRequestOutcome(log);
+  return <Badge variant={outcome === 'failed' ? 'destructive' : 'outline'} className={outcome === 'checked-draft' ? 'bg-green-500 text-white' : outcome === 'needs-review' ? 'border-amber-500 text-amber-700 dark:text-amber-400' : undefined}>{AI_REQUEST_LABELS[outcome]}</Badge>;
+}
+
 const TIME_RANGES = [
   { value: "7", label: "Last 7 days" },
   { value: "30", label: "Last 30 days" },
@@ -149,7 +155,7 @@ interface AILog {
   errorMessage?: string;
   model?: string;
   response?: {
-    runStatus?: { electricalCheck?: string; requirementsCheck?: string; electricalErrorCount?: number; unresolvedCount?: number; checkedRequirementCount?: number };
+    runStatus?: { requestCompleted?: boolean; outcome?: string; electricalCheck?: string; requirementsCheck?: string; electricalErrorCount?: number; unresolvedCount?: number; checkedRequirementCount?: number };
     stopReason?: string;
     abortCause?: string;
     review?: { issues: Array<{message: string; severity: string; category: string}> };
@@ -527,7 +533,7 @@ export default function ObservabilityAdmin() {
 
             <Card>
               <CardHeader className="pb-2">
-                <CardDescription>AI Completion Rate</CardDescription>
+                <CardDescription>AI Checked Draft Rate</CardDescription>
                 <CardTitle className="text-2xl flex items-center gap-2">
                   <TrendingUp className="h-5 w-5 text-emerald-500" />
                   {stats.totalAIRequests > 0
@@ -620,7 +626,7 @@ export default function ObservabilityAdmin() {
               <CardHeader className="pb-2">
                 <CardTitle className="text-base flex items-center gap-2">
                   <Cpu className="h-4 w-4" />
-                  AI Requests & Completion Rate
+                  AI Requests & Checked Draft Rate
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -635,7 +641,7 @@ export default function ObservabilityAdmin() {
                     />
                     <Legend wrapperStyle={{ fontSize: 12 }} />
                     <Bar yAxisId="left" dataKey="aiRequests" name="AI Requests" fill="#a855f7" radius={[2, 2, 0, 0]} />
-                    <Line yAxisId="right" type="monotone" dataKey="aiSuccessRate" name="Completion Rate %" stroke="#10b981" strokeWidth={2} dot={false} />
+                    <Line yAxisId="right" type="monotone" dataKey="aiSuccessRate" name="Checked Draft Rate %" stroke="#10b981" strokeWidth={2} dot={false} />
                   </ComposedChart>
                 </ResponsiveContainer>
               </CardContent>
@@ -757,16 +763,16 @@ export default function ObservabilityAdmin() {
                       <div className="font-semibold mb-2">{action}</div>
                       <div className="grid grid-cols-2 gap-2 text-sm">
                         <div>Total: <span className="font-medium">{data.total}</span></div>
-                        <div>Completed: <span className="font-medium text-green-600">{data.successful}</span></div>
+                        <div>Checked drafts: <span className="font-medium text-green-600">{data.successful}</span></div>
                         <div>Electrical passed: {data.electricalPassed ?? "?"}</div>
                         <div>Electrical incomplete: {data.electricalIncomplete ?? "?"}</div>
                         <div>Electrical failed: {data.electricalFailed ?? "?"}</div>
                         <div>Declared requirements passed: {data.requirementsComplete ?? "?"}</div>
-                        <div>Failed: <span className="font-medium text-red-600">{data.failed}</span></div>
+                        <div>Not checked / failed: <span className="font-medium text-red-600">{data.failed}</span></div>
                         <div>Avg Duration: <span className="font-medium">{formatDuration(data.avgDuration)}</span></div>
                         <div>Avg legacy score: <span className="font-medium">{data.avgQuality}</span></div>
                         <div>
-                          Completion Rate:
+                          Checked Draft Rate:
                           <span className="font-medium ml-1">
                             {data.total > 0 ? Math.round((data.successful / data.total) * 100) : 0}%
                           </span>
@@ -893,17 +899,7 @@ export default function ObservabilityAdmin() {
                             <Badge variant="outline">{log.action}</Badge>
                           </TableCell>
                           <TableCell>
-                            {log.success ? (
-                              <Badge className="bg-green-500">
-                                <CheckCircle className="h-3 w-3 mr-1" />
-                                Completed
-                              </Badge>
-                            ) : (
-                              <Badge variant="destructive">
-                                <XCircle className="h-3 w-3 mr-1" />
-                                Failed
-                              </Badge>
-                            )}
+                            <AIOutcomeBadge log={log} />
                           </TableCell>
                           <TableCell>
                             <Badge variant={log.response?.runStatus?.electricalCheck === "failed" ? "destructive" : "outline"}>{log.response?.runStatus?.electricalCheck ?? "Not recorded"}</Badge>
@@ -996,7 +992,7 @@ export default function ObservabilityAdmin() {
                         <TableHead>Sessions</TableHead>
                         <TableHead>Unique Visitors</TableHead>
                         <TableHead>AI Requests</TableHead>
-                        <TableHead>AI Completion Rate</TableHead>
+                        <TableHead>AI Checked Draft Rate</TableHead>
                         <TableHead>Events</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -1151,17 +1147,7 @@ export default function ObservabilityAdmin() {
                 <div>
                   <div className="text-sm text-muted-foreground">Status</div>
                   <div className="mt-1">
-                    {selectedAILog.success ? (
-                      <Badge className="bg-green-500">
-                        <CheckCircle className="h-3 w-3 mr-1" />
-                        Completed
-                      </Badge>
-                    ) : (
-                      <Badge variant="destructive">
-                        <XCircle className="h-3 w-3 mr-1" />
-                        Failed
-                      </Badge>
-                    )}
+                    <AIOutcomeBadge log={selectedAILog} />
                   </div>
                 </div>
                 <div>

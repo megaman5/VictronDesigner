@@ -19,7 +19,7 @@ export function dcVoltageIssues(components: SchematicComponent[], wires: Wire[])
   const passive = new Set(['busbar-positive', 'dc-panel', 'fuse', 'dc-breaker', 'switch', 'lynx-power-in', 'lynx-distributor', 'lynx-shunt', 'lynx-smart-bms', 'battery-protect']);
   for (const c of components) {
     const terminals = terms(c);
-    if (passive.has(c.type)) for (const t of terminals.slice(1)) join(key(c.id, terminals[0]), key(c.id, t));
+    if (passive.has(c.type) || ['cyrix-ct', 'argofet'].includes(c.type)) for (const t of terminals.slice(1)) join(key(c.id, terminals[0]), key(c.id, t));
   }
   const byId = new Map(components.map(c => [c.id, c]));
   for (const w of wires) {

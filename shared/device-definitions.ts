@@ -66,6 +66,29 @@ export const DEVICE_DEFINITIONS: Record<string, DeviceDefinition> = {
         ],
         usageNotes: "Matches solar voltage to battery voltage. Essential for solar charging."
     },
+    argofet: {
+        type: "argofet", name: "Argo FET battery isolator", category: "distribution",
+        description: "One charging source feeds isolated battery outputs; outputs never form a common positive bus.",
+        terminals: [
+            {id:"input-positive",type:"positive",label:"ALT+",mandatory:true},
+            {id:"out-1-positive",type:"positive",label:"BAT1+",mandatory:true},
+            {id:"out-2-positive",type:"positive",label:"BAT2+",mandatory:false},
+            {id:"out-3-positive",type:"positive",label:"BAT3+",mandatory:false}
+        ],
+        wiringRules:["Connect one alternator/charger to ALT+ and each battery circuit to its own output.","Do not connect loads to ALT+ or join isolated outputs. Battery branch protection remains required."],
+        usageNotes:"Charging allocation is unknown: each output is checked carrying the full charging-source current in turn."
+    },
+    "cyrix-ct": {
+        type:"cyrix-ct",name:"Cyrix-ct battery combiner",category:"control",
+        description:"Voltage-controlled relay joining two battery positives. Its control ground is not a main negative conductor.",
+        terminals:[
+            {id:"batt-1-positive",type:"positive",label:"BAT1+",mandatory:true},
+            {id:"batt-2-positive",type:"positive",label:"BAT2+",mandatory:true},
+            {id:"ground",type:"negative",label:"GND",mandatory:true}
+        ],
+        wiringRules:["Connect the two main terminals to separately protected battery circuits; connect GND to the common negative.","Automatic operation is checked with the relay both open and closed. It does not convert voltage."],
+        usageNotes:"Steady-state load/charging only. Equalisation transients and start-assist require manufacturer-specific checks."
+    },
     "gx-touch": {
         type: "gx-touch", name: "GX Touch 50 / 70", category: "control",
         description: "Cerbo display accessory; HDMI plus USB power are both required.",
