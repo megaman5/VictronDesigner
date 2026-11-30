@@ -178,7 +178,7 @@ class ObservabilityStorage {
   async logAIRequest(data: AILogData): Promise<{ id: string }> {
     // Start delivery independently so database trouble cannot suppress alerts
     // and SMTP trouble cannot fail or delay an AI response.
-    if (!data.success && data.response?.stopReason !== 'preflight-blocked' && !['client-disconnected', 'client-cancelled'].includes(data.response?.abortCause ?? '')) void notifyAIFailure(data).catch(error => {
+    if (!data.success) void notifyAIFailure(data).catch(error => {
       console.error("[ai-alerts] Unexpected alert error:", error);
     });
     // Store enhanced debugging data in response metadata

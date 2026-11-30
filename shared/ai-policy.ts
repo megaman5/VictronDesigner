@@ -2,7 +2,7 @@ import type { DesignRequirements } from './design-requirements';
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-11-30.1';
+export const AI_POLICY_VERSION = '2026-11-30.2';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -35,7 +35,9 @@ export function classifyAIIssue(issue: any): AIBlockerKind {
   if (/physical wire length|AI-estimated physical/i.test(issue.message)) return 'missing-specification';
   if (issue.category === 'layout') return 'layout';
   if (issue.category === 'requirements') return 'manual-requirement';
+  if (issue.ruleId === 'analysis.equipment-rating') return 'missing-specification';
   if (issue.category !== 'unresolved') return 'repairable-wiring';
+  if (issue.ruleId === 'analysis.unsupported' || issue.ruleId === 'analysis.component-unsupported' || /unsupported terminals/i.test(issue.message)) return 'unsupported-analysis';
   if (/set |declare|physical.*length|rated.*current|power factor/i.test(issue.message)) return 'missing-specification';
   if (/connect |disconnected|missing.*terminal|no connected|single supported source/i.test(issue.message) && !/multiple.source/i.test(issue.message)) return 'repairable-wiring';
   return 'unsupported-analysis';
@@ -67,8 +69,10 @@ export function prefersAICandidate(candidate: any, best: any) {
 export function candidateDecision(candidate: any, minScore = 70) {
   const issues = candidate.review?.issues ?? candidate.validation?.issues ?? [];
   const fixedIds = new Set((candidate.requirements?.fixedEquipment ?? []).map((c: any) => c.id));
-  const blockedRating = issues.some((i: any) => i.severity === 'error' && !/connected circuit|connected custom/i.test(i.message) && /voltage mismatch|fuse.*(?:rating|undersized)|exceed.*(?:inverter|capacity)/i.test(i.message) && i.componentIds?.some((id: string) => fixedIds.has(id)));
-  if (blockedRating) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
+  const blockedRating = issues.some((i: any) => i.severity === 'error' && !/connected circuit|connected custom/i.test(i.message) && (i.ruleId === 'analysis.equipment-rating' || /voltage mismatch|fuse.*(?:rating|undersized)|exceed.*(?:inverter|capacity)/i.test(i.message)) && i.componentIds?.some((id: string) => fixedIds.has(id)));
+  const fixedCanvas = fixedIds.size > 0 && (candidate.components ?? []).every((c: any) => fixedIds.has(c.id));
+  const missingEquipment = fixedCanvas && wirePreflight(candidate.components ?? []).some(b => b.kind === 'missing-equipment');
+  if (blockedRating || missingEquipment) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
   const repairable = issues.filter(isRepairableAIIssue);
   const unmet = candidate.requirementCheck?.issues?.length ?? 0;
   if (repairable.length || unmet) return { stop: false, reason: 'repairable-issues', continuationReasons: [...repairable.map((i: any) => i.message), ...(candidate.requirementCheck?.issues ?? []).map((i: any) => i.message)] };
