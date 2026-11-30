@@ -45,17 +45,21 @@ const equipmentPatterns: [string, string][] = [
 ];
 export function extractDesignRequirements(prompt: string, dcVoltage: number): DesignRequirements {
   const equipment: DesignRequirements['equipment'] = [];
+  const excludedAt = (index: number) => {
+    const clause = prompt.slice(0, index).split(/[.;\n]/).at(-1) || '';
+    return /(?:no|without|exclude|not)\b[^.;\n]*$/i.test(clause) && !/\b(?:but|include|with)\b/i.test(clause.split(/(?:no|without|exclude|not)\b/i).at(-1) || '');
+  };
   for (const [type, pattern] of equipmentPatterns) {
     const regex = new RegExp(`\\b(?:(\\d+)\\s+)?(${pattern})\\b`, 'gi');
     for (const match of Array.from(prompt.matchAll(regex))) {
-      const clause = prompt.slice(0, match.index!).split(/[.;\n]/).at(-1) || '';
-      if (/(?:no|without|exclude|not)\b[^.;\n]*$/i.test(clause) && !/\b(?:but|include|with)\b/i.test(clause.split(/(?:no|without|exclude|not)\b/i).at(-1) || '')) continue;
+      if (excludedAt(match.index!)) continue;
       // A model suffix such as 100/50 MPPT or 2012 inverter is not a quantity.
       if (match[1] && (Number(match[1]) > 1000 || /[\d/|.-]$/.test(prompt.slice(0, match.index!)))) { match[1] = ''; }
       equipment.push({ id: `equipment-${equipment.length + 1}`, type, quantity: Math.max(1, Math.min(Number(match[1] || 1), 1000)), origin: 'explicit', minimumProperties: {} });
     }
   }
   for (const match of Array.from(prompt.matchAll(/\b(\d+(?:\.\d+)?)\s*(kw|w|amps?|a)\s+(?:dc\s+)?(thruster|windlass|winch|pump|fridge|dc load)\b/gi))) {
+    if (excludedAt(match.index!)) continue;
     const property = /a/i.test(match[2]) ? 'amps' : 'watts';
     equipment.push({id:`load-duty-${equipment.length+1}`,type:'dc-load',name:match[3],quantity:1,origin:'explicit',minimumProperties:{[property]:Number(match[1])*(match[2].toLowerCase()==='kw'?1000:1)}});
   }

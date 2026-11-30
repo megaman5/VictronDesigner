@@ -26,11 +26,21 @@ export function dataConnectionError(a: SchematicComponent, at: string, b: Schema
 export function dataConnectionIssues(components: SchematicComponent[], wires: Wire[]): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const byId = new Map(components.map(c => [c.id, c]));
+  const tankInputs = new Map<string, { cerboId: string; input: string; senderIds: Set<string> }>();
   for (const w of wires) {
     const a = byId.get(w.fromComponentId), b = byId.get(w.toComponentId);
     if (!a || !b) continue;
     const error = dataConnectionError(a, w.fromTerminal ?? '', b, w.toTerminal ?? '');
     if (error) issues.push({ severity: 'error', category: 'terminal', wireId: w.id, componentIds: [a.id,b.id], message: error });
+    const sender = a.type === 'tank-sender' ? a : b.type === 'tank-sender' ? b : undefined;
+    const peer = sender === a ? b : a;
+    const input = (sender === a ? w.toTerminal : w.fromTerminal)?.match(/^tank-(?:return-)?([1-4])$/)?.[1];
+    if (!error && sender && peer.type === 'cerbo' && input) {
+      const key = JSON.stringify([peer.id, input]);
+      const occupancy = tankInputs.get(key) ?? { cerboId: peer.id, input, senderIds: new Set<string>() };
+      occupancy.senderIds.add(sender.id);
+      tankInputs.set(key, occupancy);
+    }
   }
   for (const c of components.filter(c => ['gx-touch', 'tank-sender'].includes(c.type))) {
     const connections = wires.flatMap(w => w.fromComponentId === c.id ? [{terminal:w.fromTerminal, peer:byId.get(w.toComponentId), peerTerminal:w.toTerminal}] : w.toComponentId === c.id ? [{terminal:w.toTerminal, peer:byId.get(w.fromComponentId), peerTerminal:w.fromTerminal}] : []);
@@ -40,6 +50,9 @@ export function dataConnectionIssues(components: SchematicComponent[], wires: Wi
       if (signal && ret && (signal.peer?.id !== ret.peer?.id || signal.peerTerminal?.match(/\d$/)?.[0] !== ret.peerTerminal?.match(/\d$/)?.[0])) issues.push({ severity:'error',category:'terminal',componentIds:[c.id],message:`${c.name}: signal and return must use the same Cerbo tank input pair.` });
       if (c.properties?.sensorType && c.properties.sensorType !== 'resistive') issues.push({severity:'warning',category:'unresolved',componentIds:[c.id],message:'Non-resistive tank senders require an interface such as GX Tank 140; direct Cerbo tank wiring is unsupported.'});
     }
+  }
+  for (const { cerboId, input, senderIds } of Array.from(tankInputs.values())) {
+    if (senderIds.size > 1) issues.push({ severity: 'error', category: 'terminal', componentIds: [cerboId, ...Array.from(senderIds)], message: `Multiple tank senders share Cerbo input ${input}. Use a separate signal/return input pair for each sender.` });
   }
   return issues;
 }

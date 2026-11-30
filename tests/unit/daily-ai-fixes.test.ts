@@ -19,6 +19,22 @@ describe('daily health-check regressions', () => {
     expect(extractDesignRequirements('100/50 MPPT and 2012 inverter',12).equipment.map(e=>e.quantity)).toEqual([1,1]);
     expect(extractDesignRequirements('battery; exclude all wires, solar panels and inverter',12)).toMatchObject({mode:'layout',equipment:[{type:'battery'}]});
   });
+  it('does not require load duties that the prompt excludes', () => {
+    for(const exclusion of ['without a','no','exclude a','not a']) {
+      expect(extractDesignRequirements(`24V battery ${exclusion} 300A thruster`,24).equipment.some(e=>e.name==='thruster')).toBe(false);
+    }
+    expect(extractDesignRequirements('24V battery without inverter but with a 300A thruster',24).equipment).toContainEqual(expect.objectContaining({name:'thruster',minimumProperties:{amps:300}}));
+  });
+  it('requires separate Cerbo input pairs for distinct tank senders', () => {
+    const cerbo=c('cerbo','cerbo'),otherCerbo=c('other-cerbo','cerbo'),a=c('sender-a','tank-sender'),b=c('sender-b','tank-sender');
+    const pair=(sender:string,gx:string,input:number)=>[w(`${sender}-s`,sender,'signal',gx,`tank-${input}`),w(`${sender}-r`,sender,'return',gx,`tank-return-${input}`)];
+    const components=[cerbo,otherCerbo,a,b];
+    const shared=dataConnectionIssues(components,[...pair(a.id,cerbo.id,1),...pair(b.id,cerbo.id,1)]);
+    expect(shared).toContainEqual(expect.objectContaining({severity:'error',componentIds:expect.arrayContaining([a.id,b.id,cerbo.id]),message:expect.stringMatching(/multiple.*senders/i)}));
+    expect(dataConnectionIssues(components,[...pair(a.id,cerbo.id,1),...pair(b.id,cerbo.id,2)])).toEqual([]);
+    expect(dataConnectionIssues(components,[...pair(a.id,cerbo.id,1),...pair(b.id,otherCerbo.id,1)])).toEqual([]);
+    expect(dataConnectionIssues([cerbo,a],[...pair(a.id,cerbo.id,1),...pair(a.id,cerbo.id,1)])).toEqual([]);
+  });
   it('refuses a relabeled battery bank and preserves a requested motor duty', () => {
     const requirements = extractDesignRequirements('48V battery bank with 300A thruster',12);
     const result = checkDesignRequirements(requirements,[c('battery','battery',{voltage:12,capacity:100}),c('thruster','dc-load',{voltage:48,amps:30})],[],48);

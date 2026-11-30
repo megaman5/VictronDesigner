@@ -39,3 +39,5 @@ Council results (both delegates at high effort):
 | Claude Opus 5.5 | 5/10 | 7/10 | 8/10 | 8/10 | 9/10 | 9/10 approved |
 
 Review changes grew from 37 files / 795 additions / 276 deletions after round 2 to 37 files / 888 additions / 277 deletions before this review record. No usage was returned by delegates. All material findings were fixed; missing manufacturer PV input ratings remain a documented manual check.
+
+GitHub review follow-up: load-duty extraction now uses the same exclusion handling as equipment extraction, so “without a 300A thruster” cannot become a mandatory thruster. Cerbo tank inputs track distinct sender IDs and reject multiple senders on one input pair, while separate inputs/controllers and duplicate wires for the same sender remain accepted. Both regressions failed before the fix; 121 targeted unit/integration tests pass after it.
