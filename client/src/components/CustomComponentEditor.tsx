@@ -38,6 +38,7 @@ const TERMINAL_TYPES: TerminalType[] = [
   "ground",
   "pv-positive",
   "pv-negative",
+  "data",
 ];
 
 const ORIENTATIONS: TerminalOrientation[] = ["left", "right", "top", "bottom"];
@@ -54,6 +55,7 @@ const DEFAULT_LABELS: Record<TerminalType, string> = {
   hot: "L",
   neutral: "N",
   ground: "G",
+  data: "DATA",
   "ac-in": "AC IN",
   "ac-out": "AC OUT",
 };
@@ -70,6 +72,7 @@ const TYPE_COLORS: Record<TerminalType, string> = {
   "ac-out": "hsl(var(--wire-ac-hot))",
   neutral: "hsl(var(--wire-neutral))",
   ground: "hsl(var(--wire-ac-ground))",
+  data: "hsl(var(--muted))",
 };
 
 // Terminals sit ON the body edge, so half of each dot (and its label) falls

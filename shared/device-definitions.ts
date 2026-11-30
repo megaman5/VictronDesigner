@@ -23,6 +23,7 @@ export const DEVICE_DEFINITIONS: Record<string, DeviceDefinition> = {
         description: "Combined inverter and charger. Converts DC from battery to AC for loads, and charges battery from AC input (grid/shore).",
         category: "source", // Acts as both source and load, but primarily power handling
         terminals: [
+            { id: "ve-bus", type: "data", label: "ve-bus", mandatory: false },
             { id: "ac-in-hot", type: "ac-in", label: "AC IN L", mandatory: false, description: "Grid/Shore Line" },
             { id: "ac-in-neutral", type: "ac-in", label: "AC IN N", mandatory: false, description: "Grid/Shore Neutral" },
             { id: "ac-in-ground", type: "ground", label: "AC IN G", mandatory: false, description: "Grid/Shore Ground" },
@@ -49,6 +50,7 @@ export const DEVICE_DEFINITIONS: Record<string, DeviceDefinition> = {
         description: "Optimizes solar panel output to charge the battery bank.",
         category: "source",
         terminals: [
+            { id: "ve-direct", type: "data", label: "ve-direct", mandatory: false },
             { id: "pv-positive", type: "pv-positive", label: "PV+", mandatory: true, description: "Positive input from solar array" },
             { id: "pv-negative", type: "pv-negative", label: "PV-", mandatory: true, description: "Negative input from solar array" },
             { id: "batt-positive", type: "positive", label: "BATT+", mandatory: true, description: "Positive output to battery/busbar (via fuse)" },
@@ -64,6 +66,22 @@ export const DEVICE_DEFINITIONS: Record<string, DeviceDefinition> = {
         ],
         usageNotes: "Matches solar voltage to battery voltage. Essential for solar charging."
     },
+    "gx-touch": {
+        type: "gx-touch", name: "GX Touch 50 / 70", category: "control",
+        description: "Cerbo display accessory; HDMI plus USB power are both required.",
+        terminals: [{ id: "hdmi", type: "data", label: "HDMI", mandatory: true }, { id: "usb", type: "data", label: "USB power", mandatory: true }],
+        wiringRules: ["Connect HDMI and USB to the Cerbo GX. Do not connect directly to battery voltage."], usageNotes: "Choose 50 or 70 in the component name."
+    },
+    "tank-sender": {
+        type: "tank-sender", name: "Resistive tank sender", category: "control",
+        description: "Two-wire resistive tank sender; voltage and current sensors require a separate interface.",
+        terminals: [{ id: "signal", type: "data", label: "Signal", mandatory: true }, { id: "return", type: "data", label: "Return", mandatory: true }],
+        wiringRules: ["Connect both leads to one Cerbo tank input pair. Do not use Cerbo power terminals."], usageNotes: "Verify sender resistance range and calibration against the manufacturer manual."
+    },
+    bmv: {
+        type: "bmv", name: "BMV Battery Monitor", category: "control", description: "Battery monitor display with VE.Direct interface.",
+        terminals: [{id:"data", type:"data", label:"VE.Direct", mandatory:false}], wiringRules:["Use a VE.Direct cable to the GX device."], usageNotes:"Power and shunt wiring must follow the specific BMV model manual."
+    },
     cerbo: {
         type: "cerbo",
         name: "Cerbo GX",
@@ -74,7 +92,17 @@ export const DEVICE_DEFINITIONS: Record<string, DeviceDefinition> = {
             { id: "power-negative", type: "negative", label: "Power -", mandatory: true, description: "DC Ground" },
             { id: "ve-bus", type: "data", label: "VE.Bus", mandatory: false, description: "Connection to MultiPlus/Quattro" },
             { id: "ve-direct", type: "data", label: "VE.Direct", mandatory: false, description: "Connection to MPPTs and BMV/Shunts" },
-            { id: "ve-can", type: "data", label: "VE.Can", mandatory: false, description: "Connection to NMEA2000 or other CAN devices" }
+            { id: "ve-can", type: "data", label: "VE.Can", mandatory: false, description: "Connection to NMEA2000 or other CAN devices" },
+            { id: "tank-1", type: "data", label: "Tank 1", mandatory: false, description: "Resistive sender signal only, not voltage/current sensor" },
+            { id: "tank-return-1", type: "data", label: "Tank 1 return", mandatory: false },
+            { id: "tank-2", type: "data", label: "Tank 2", mandatory: false, description: "Resistive sender signal only, not voltage/current sensor" },
+            { id: "tank-return-2", type: "data", label: "Tank 2 return", mandatory: false },
+            { id: "tank-3", type: "data", label: "Tank 3", mandatory: false, description: "Resistive sender signal only, not voltage/current sensor" },
+            { id: "tank-return-3", type: "data", label: "Tank 3 return", mandatory: false },
+            { id: "tank-4", type: "data", label: "Tank 4", mandatory: false, description: "Resistive sender signal only, not voltage/current sensor" },
+            { id: "tank-return-4", type: "data", label: "Tank 4 return", mandatory: false },
+            { id: "hdmi", type: "data", label: "HDMI", mandatory: false },
+            { id: "usb", type: "data", label: "USB", mandatory: false }
         ],
         wiringRules: [
             "Requires a small inline fuse (1A) for power.",
@@ -88,6 +116,7 @@ export const DEVICE_DEFINITIONS: Record<string, DeviceDefinition> = {
         description: "Battery monitor. Measures voltage and current to calculate state of charge.",
         category: "control",
         terminals: [
+            { id: "data", type: "data", label: "data", mandatory: false },
             { id: "battery-minus", type: "negative", label: "TO BATT -", mandatory: true, description: "Connect ONLY to battery negative terminal" },
             { id: "system-minus", type: "negative", label: "TO SYSTEM -", mandatory: true, description: "Connect to negative busbar/loads" },
             { id: "vbatt-plus", type: "positive", label: "Vbatt+", mandatory: true, description: "Voltage sensing wire to battery positive (includes fuse)" }

@@ -38,6 +38,7 @@ export interface AILogData {
   model?: string;
   provider?: string;
   modelUsage?: ModelUsage[];
+  usageComplete?: boolean;
   aiRouting?: { primaryModel: string; usedFallback: boolean; primaryFailure?: string };
   /** Token usage as reported by the provider, when it reports any. */
   inputTokens?: number;
@@ -45,6 +46,14 @@ export interface AILogData {
   /** False only for BYOK calls, where the spend is the user's, not ours. */
   billedToPlatform?: boolean;
   response?: {
+    review?: unknown;
+    stopReason?: string;
+    abortCause?: string;
+    field?: string;
+    attemptContext?: unknown;
+    requirements?: unknown;
+    requirementCheck?: unknown;
+    runStatus?: unknown;
     components?: any[];
     wires?: any[];
     description?: string;
@@ -169,7 +178,7 @@ class ObservabilityStorage {
   async logAIRequest(data: AILogData): Promise<{ id: string }> {
     // Start delivery independently so database trouble cannot suppress alerts
     // and SMTP trouble cannot fail or delay an AI response.
-    if (!data.success) void notifyAIFailure(data).catch(error => {
+    if (!data.success && data.response?.stopReason !== 'preflight-blocked' && !['client-disconnected', 'client-cancelled'].includes(data.response?.abortCause ?? '')) void notifyAIFailure(data).catch(error => {
       console.error("[ai-alerts] Unexpected alert error:", error);
     });
     // Store enhanced debugging data in response metadata
@@ -182,6 +191,7 @@ class ObservabilityStorage {
         validationFeedback: data.validationFeedback,
         iterationHistory: data.iterationHistory,
         modelUsage: data.modelUsage,
+        usageComplete: data.usageComplete,
         aiRouting: data.aiRouting,
       }
     };
@@ -205,19 +215,19 @@ class ObservabilityStorage {
         errorMessage: data.errorMessage,
         model: data.model,
         provider: data.provider,
-        inputTokens: data.inputTokens,
-        outputTokens: data.outputTokens,
+        inputTokens: data.usageComplete === false ? null : data.modelUsage?.length ? data.modelUsage.reduce((n, row) => n + row.inputTokens, 0) : data.inputTokens || null,
+        outputTokens: data.usageComplete === false ? null : data.modelUsage?.length ? data.modelUsage.reduce((n, row) => n + row.outputTokens, 0) : data.outputTokens || null,
         billedToPlatform: data.billedToPlatform ?? true,
         // Cost is derived here rather than at each call site so every path
         // through the app prices consistently. Unknown models stay null - the
         // quota code treats null as "unknown", not as free.
-        costUsd: money(
+        costUsd: data.usageComplete === false ? null : money(
           data.modelUsage?.length
             ? data.modelUsage.reduce<number | null>((total, usage) => {
                 const cost = estimateCostUsd(usage.model, usage);
                 return total === null || cost === null ? null : total + cost;
               }, 0)
-            : data.model && data.inputTokens != null && data.outputTokens != null
+            : data.model && (data.inputTokens || data.outputTokens) && data.inputTokens != null && data.outputTokens != null
             ? estimateCostUsd(data.model, {
                 inputTokens: data.inputTokens,
                 outputTokens: data.outputTokens,
@@ -575,6 +585,10 @@ class ObservabilityStorage {
       successful: sql<number>`sum(case when ${aiLogs.success} then 1 else 0 end)`,
       failed: sql<number>`sum(case when not ${aiLogs.success} then 1 else 0 end)`,
       avgDuration: sql<number>`coalesce(avg(${aiLogs.durationMs}), 0)`,
+      electricalPassed: sql<number>`count(*) filter (where ${aiLogs.response}->'runStatus'->>'electricalCheck' = 'passed')`,
+      electricalIncomplete: sql<number>`count(*) filter (where ${aiLogs.response}->'runStatus'->>'electricalCheck' = 'incomplete')`,
+      electricalFailed: sql<number>`count(*) filter (where ${aiLogs.response}->'runStatus'->>'electricalCheck' = 'failed')`,
+      requirementsComplete: sql<number>`count(*) filter (where ${aiLogs.response}->'runStatus'->>'requirementsCheck' = 'complete')`,
       avgQuality: sql<number>`coalesce(avg(case when ${aiLogs.qualityScore} is not null then ${aiLogs.qualityScore} end), 0)`,
     })
       .from(aiLogs)
@@ -586,6 +600,10 @@ class ObservabilityStorage {
       failed: number;
       avgDuration: number;
       avgQuality: number;
+      electricalPassed: number;
+      electricalIncomplete: number;
+      electricalFailed: number;
+      requirementsComplete: number;
     }> = {};
 
     for (const row of breakdown) {
@@ -593,6 +611,10 @@ class ObservabilityStorage {
         total: row.total,
         successful: Number(row.successful) || 0,
         failed: Number(row.failed) || 0,
+        electricalPassed: Number(row.electricalPassed) || 0,
+        electricalIncomplete: Number(row.electricalIncomplete) || 0,
+        electricalFailed: Number(row.electricalFailed) || 0,
+        requirementsComplete: Number(row.requirementsComplete) || 0,
         avgDuration: Math.round(row.avgDuration),
         avgQuality: Math.round(row.avgQuality * 10) / 10,
       };

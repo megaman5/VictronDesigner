@@ -29,6 +29,7 @@ const victronComponents: Component[] = [
   { id: "multiplus", name: "MultiPlus Inverter", category: "victron", common: true },
   { id: "quattro", name: "Quattro Inverter/Charger", category: "victron", common: true },
   { id: "mppt", name: "MPPT Controller", category: "victron", common: true },
+  { id: "gx-touch", name: "GX Touch 50 / 70 Display", category: "victron", common: true },
   { id: "cerbo", name: "Cerbo GX", category: "victron", common: true },
   { id: "smartshunt", name: "SmartShunt", category: "victron", common: true },
   { id: "orion-dc-dc", name: "Orion DC-DC Charger", category: "victron", common: true },
@@ -46,6 +47,7 @@ const victronComponents: Component[] = [
 ];
 
 const genericComponents: Component[] = [
+  { id: "tank-sender", name: "Resistive Tank Sender", category: "generic", common: true },
   { id: "battery", name: "Battery Bank", category: "generic", common: true },
   { id: "solar-panel", name: "Solar Panel", category: "generic", common: true },
   { id: "dc-load", name: "DC Load", category: "generic", common: true },

@@ -1,0 +1,197 @@
+import { createHash } from 'node:crypto';
+import { restoreWireLengths } from './wire-lengths';
+import type { Response } from 'express';
+import { buildDesignReview } from '../../shared/design-review';
+import { checkDesignRequirements, designRequirementsSchema, extractDesignRequirements, type RequirementCheck, requestedDCVoltage } from '../../shared/design-requirements';
+import { AI_POLICY_VERSION, isRepairableAIIssue } from '../../shared/ai-policy';
+import { ELECTRICAL_ENGINE_VERSION } from '../../shared/electrical-analysis';
+import { parseReferenceImage } from './reference-image';
+
+export function createRequirementContext(body: any) {
+  const systemVoltage = (body.existingDesign || Array.isArray(body.components) ? undefined : requestedDCVoltage(String(body.prompt || ''))) ?? Number(body.systemVoltage ?? 12);
+  if (!Number.isFinite(systemVoltage) || systemVoltage <= 0) throw Object.assign(new Error('Set a positive DC system voltage.'), {status:400});
+  const parsed = designRequirementsSchema.safeParse(body.requirements || extractDesignRequirements(String(body.prompt || ''), systemVoltage));
+  if (!parsed.success) throw Object.assign(new Error(`Invalid design requirements: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`), { status: 400 });
+  const requirements = parsed.data;
+  // Project voltage is authoritative after a manual change; prompt changes also
+  // update the saved checklist rather than trapping the project behind a 422.
+  requirements.dcVoltage = systemVoltage;
+  body.systemVoltage = systemVoltage;
+  if (Array.isArray(body.components) || body.existingDesign?.wires?.length) requirements.mode = "electrical";
+  if (Array.isArray(body.components)) requirements.fixedEquipment = body.components.map((c: any) => ({ id: c.id, type: c.type, properties: c.properties }));
+  const existing = body.components ?? body.existingDesign?.components ?? [];
+  for (const connection of requirements.connections) {
+    const a = existing.find((c: any) => c.id === connection.fromComponentId), b = existing.find((c: any) => c.id === connection.toComponentId);
+    const battery = a?.type === 'battery' ? a : b?.type === 'battery' ? b : null;
+    const other = battery === a ? b : a;
+    if (connection.polarity === 'positive' && battery && other && !['fuse', 'dc-breaker', 'lynx-distributor'].includes(other.type)) throw Object.assign(new Error('A required direct battery-positive connection conflicts with battery overcurrent protection. Require a protected path through a fuse or DC breaker instead.'), { status: 422, field: `requirements.connections.${connection.id}` });
+  }
+  // Only the picture's size and hash are kept, so logs stay small and the
+  // input hash still changes when the picture does.
+  const referenceImage = parseReferenceImage(body.referenceImage);
+  const inputSnapshot = { prompt: body.prompt || '', systemVoltage, settings: { maxIterations: body.maxIterations ?? 6, minQualityScore: body.minQualityScore ?? 70, validationFeedback: body.validationFeedback ?? null, wireCalculationIssues: body.wireCalculationIssues ?? [] }, existingDesign: body.existingDesign || (body.components ? { components: body.components, wires: body.wires || [] } : null), requirements, ...(referenceImage ? { referenceImage: { bytes: referenceImage.bytes, sha256: referenceImage.sha256 } } : {}) };
+  const inputHash = createHash('sha256').update(JSON.stringify(inputSnapshot)).digest('hex');
+  const allowWireLengthChanges = /\blengths?\b|\blonger\b|\bshorter\b|\b\d+(?:\.\d+)?\s*(?:ft|feet|foot|meters?|metres?|m)\b/i.test(String(body.prompt || ''));
+  return { requirements, inputHash, inputSnapshot, allowWireLengthChanges, referenceImage, abortCause: undefined as (() => string | undefined) | undefined };
+}
+export function annotateCandidate(candidate: any, context: ReturnType<typeof createRequirementContext>) {
+  if (context.requirements.mode === 'layout') candidate.wires = [];
+  restoreWireLengths(candidate.wires ?? [], context.inputSnapshot.existingDesign?.wires ?? [], context.allowWireLengthChanges);
+  candidate.systemVoltage = context.inputSnapshot.systemVoltage;
+  candidate.requirements = context.requirements;
+  candidate.inputHash = context.inputHash;
+  candidate.requirementCheck = checkDesignRequirements(context.requirements, candidate.components || [], candidate.wires || [], context.inputSnapshot.systemVoltage);
+  if (candidate.validation) candidate.review = buildDesignReview({ components: candidate.components || [], wires: candidate.wires || [], systemVoltage: context.inputSnapshot.systemVoltage }, candidate.validation);
+  if (context.requirements.mode === 'layout' && candidate.review) {
+    candidate.review.issues = candidate.review.issues.filter((issue: any) => issue.category === 'layout' || issue.category === 'requirements');
+    candidate.review.valid = !candidate.review.issues.some((issue: any) => issue.severity === 'error');
+    candidate.review.score = Math.max(0, 100 - candidate.review.issues.filter((issue: any) => issue.severity === 'error').length * 15);
+  }
+  if (candidate.review) {
+    candidate.review.score = Math.min(candidate.review.score, Math.max(0, 100 - candidate.requirementCheck.issues.length * 15));
+    const claims = JSON.stringify({description:candidate.description,recommendations:candidate.recommendations,components:candidate.components});
+    if (!candidate.review.issues.some((i:any) => i.ruleId === 'approval.manual-review') && /\b(?:victron[ -]approved|manufacturer[ -]approved|certified (?:safe|installation)|installation[ -]ready|fully compliant)\b/i.test(claims)) {
+      candidate.review.issues.push({severity:'warning',category:'unresolved',ruleId:'approval.manual-review',message:'Manufacturer approval, mounting suitability and installation compliance have not been verified. Confirm against the equipment manuals and an installer review.'});
+      candidate.review.score = Math.min(candidate.review.score,95);
+    }
+  }
+  const issues = candidate.review?.issues ?? [];
+  const errors = issues.filter((issue: any) => issue.severity === 'error' && issue.category !== 'layout');
+  const unresolved = issues.filter((issue: any) => issue.category === 'unresolved');
+  candidate.runStatus = { requestCompleted: true, usableCandidate: Boolean(candidate.components?.length), electricalCheck: context.requirements.mode === 'layout' ? 'not-checked' : errors.length ? 'failed' : unresolved.length ? 'incomplete' : candidate.review ? 'passed' : 'not-checked', requirementsCheck: candidate.requirementCheck.status, electricalErrorCount: errors.length, unresolvedCount: unresolved.length, checkedRequirementCount: candidate.requirementCheck.checkedCount, policyVersion: AI_POLICY_VERSION, analysisVersion: ELECTRICAL_ENGINE_VERSION };
+  candidate.runStatus.layoutCheck = issues.some((issue:any) => issue.category === 'layout' && issue.severity === 'error') ? 'failed' : 'passed';
+  const abortCause = context.abortCause?.();
+  if (abortCause) { candidate.stopReason = abortCause; candidate.runStatus.requestCompleted = false; }
+  candidate.runStatus.outcome = !abortCause && candidate.runStatus.layoutCheck === 'passed' && candidate.runStatus.electricalCheck === 'passed' && candidate.requirementCheck.complete ? 'checked-draft' : 'needs-review';
+  if (candidate.review) candidate.qualityScore = candidate.review.score;
+  if (candidate.runStatus.outcome === 'needs-review' && !candidate.description) candidate.description = context.requirements.mode === 'layout' ? 'Layout draft only. Electrical connections and installation have not been checked.' : 'Draft needs review. Resolve the listed errors, incomplete calculations and requirements before using it.';
+  if (!String(candidate.description ?? '').startsWith('Unverified AI description:') && /\b(?:approved|certified|fully (?:safe|validated)|installation.ready)\b/i.test(candidate.description ?? '')) candidate.description = `Unverified AI description: ${candidate.description} Manufacturer approval and installation compliance have not been checked.`;
+  return candidate;
+}
+export function prefersRequirementCandidate(candidate: RequirementCheck, best: RequirementCheck | undefined) {
+  if (!best) return true;
+  return candidate.issues.length < best.issues.length;
+}
+export function requirementFeedback(context: ReturnType<typeof createRequirementContext>, best?: any) {
+  return `\n\nREVIEWED REQUIREMENTS:\n${JSON.stringify(context.requirements)}\nUNMET REQUIREMENTS:\n${best?.requirementCheck?.issues.map((issue: any) => issue.message).join('\n') || 'None detected; preserve all requested equipment and circuits.'}\nPreserve unaffected component IDs, properties, names, and positions. Repair only equipment and connections affected by the listed issues. Never reduce requested load watts, peak current, battery capacity or change voltage ratings to improve a score. Do not claim manufacturer approval or installation certification. Sensor, data and remote control requests require explicit compatible terminals and connections; a name or property is not a circuit.`;
+}
+export function repairFeedback(candidate: any) {
+  const issues = (candidate?.review?.issues ?? candidate?.validation?.issues ?? []).filter(isRepairableAIIssue);
+  return `\n\nSUPPORTED REPAIR FEEDBACK:\n${issues.map((issue: any) => `${issue.message}${issue.suggestion ? ` — ${issue.suggestion}` : ''} (equipment: ${(issue.componentIds ?? []).join(', ')}, wire: ${issue.wireId ?? ''})`).join('\n') || 'No repairable electrical issues.'}\nUse practical estimated one-way wire lengths in feet, with routing and service slack, when lengths are not supplied. Size conductors using those values. Honor requested length changes. Preserve other existing lengths. Do not invent manufacturer ratings or current sharing to resolve unsupported checks. Preserve unaffected connections and equipment.`;
+}
+export function reviewFeedback(candidate: any) {
+  const review = candidate?.review ?? candidate?.validation;
+  return { score: review?.score ?? 0, errors: (review?.issues ?? []).filter((i: any) => i.severity === 'error').map((i: any) => i.message), warnings: (review?.issues ?? []).filter((i: any) => i.severity === 'warning').map((i: any) => i.message), wireSizingIssues: (review?.issues ?? []).filter((i: any) => i.category === 'wire-sizing').map((i: any) => i.message), suggestions: (review?.issues ?? []).map((i: any) => i.suggestion).filter(Boolean) };
+}
+
+// Repairs preserve equipment outside the explicitly affected subgraph. Existing
+// manually supplied components are always fixed, even when their wiring is wrong.
+export function preserveRepairEquipment(candidate: any, best: any, fixed: any[] = [], allowWireLengthChanges = false) {
+  const repairIssues = (best?.review?.issues ?? best?.validation?.issues ?? []).filter(isRepairableAIIssue);
+  const affected = new Set<string>(repairIssues.flatMap((issue: any) => issue.componentIds || []));
+  for (const issue of best?.requirementCheck?.issues || []) for (const id of issue.componentIds) affected.add(id);
+  const preserve = new Map<string, any>();
+  for (const component of best?.components || []) {
+    if (!affected.has(component.id) || component.type === 'custom') preserve.set(component.id, component);
+    else {
+      // Repairs may change topology and placement, never the electrical duty.
+      const proposed = candidate.components?.find((c: any) => c.id === component.id);
+      if (proposed) {
+        proposed.type = component.type; proposed.name = component.name;
+        const properties = { ...proposed.properties };
+        // Generated protection ratings can be repaired. Requested/fixed hardware
+        // is restored below; load duty may increase but must never be lowered.
+        if (!['fuse','dc-breaker','ac-breaker','switch'].includes(component.type)) {
+          for (const field of ['watts','power','powerRating','amps','peakAmps','peakWatts','capacity','dcInputAmps','dcInputWatts']) {
+            const previous = component.properties?.[field];
+            if (typeof previous === 'number' && !(Number(properties[field]) >= previous)) properties[field] = previous;
+          }
+          for (const field of ['voltage','inputVoltage','outputVoltage','acVoltage']) if (component.properties?.[field] !== undefined) properties[field] = component.properties[field];
+        }
+        proposed.properties = properties;
+      }
+      else preserve.set(component.id, component);
+    }
+  }
+  for (const component of fixed) preserve.set(component.id, component);
+  candidate.components = (candidate.components || []).map((component: any) => preserve.get(component.id) || component);
+  const present = new Set(candidate.components.map((component: any) => component.id));
+  for (const component of Array.from(preserve.values())) if (!present.has(component.id)) candidate.components.push(component);
+  const affectedWires = new Set<string>(repairIssues.flatMap((issue: any) => [issue.wireId, ...(issue.wireIds || [])].filter(Boolean)));
+  const connectionKey = (wire: any) => [ `${wire.fromComponentId}:${wire.fromTerminal}`, `${wire.toComponentId}:${wire.toTerminal}` ].sort().join('|');
+  const stableWires = new Map<string, any[]>();
+  for (const wire of best?.wires || []) {
+    if ((best?.components || []).some((c: any) => c.type === 'custom' && [wire.fromComponentId, wire.toComponentId].includes(c.id)) || (!affectedWires.has(wire.id) && !affected.has(wire.fromComponentId) && !affected.has(wire.toComponentId))) {
+      const key = connectionKey(wire); stableWires.set(key, [...(stableWires.get(key) ?? []), wire]);
+    }
+  }
+  candidate.wires = (candidate.wires || []).map((wire: any) => {
+    const original = stableWires.get(connectionKey(wire))?.shift();
+    if (!original) return wire;
+    if (allowWireLengthChanges && Number(wire.length) > 0 && Number(wire.length) !== Number(original.length)) return { ...original, length: wire.length, gauge: wire.gauge ?? original.gauge, lengthEstimated: true };
+    return original;
+  });
+  for (const remaining of Array.from(stableWires.values())) candidate.wires.push(...remaining);
+}
+// nginx closes proxied requests at 300s and non-streaming AI Wire sends no
+// bytes until it finishes, so the whole run must end comfortably before that.
+export const AI_RUN_TIMEOUT_MS = 280_000;
+
+export function createAIRunBudget(res: Response, requestedIterations: unknown, timeoutMs = AI_RUN_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const abort = (cause: string) => controller.abort(Object.assign(new Error(cause === 'run-deadline' ? 'AI reached the time limit (about 4.5 minutes). Review the best draft or try a smaller request.' : 'AI request disconnected or cancelled.'), { name: 'AbortError', abortCause: cause, status: cause === 'run-deadline' ? 504 : undefined }));
+  const timer = setTimeout(() => abort('run-deadline'), timeoutMs);
+  timer.unref?.();
+  const cleanup = () => { clearTimeout(timer); res.off('close', close); res.off('finish', cleanup); };
+  const close = () => { if (!res.writableEnded) abort('client-disconnected'); cleanup(); };
+  res.once('close', close);
+  res.once('finish', cleanup);
+  const requested = Number(requestedIterations);
+  const maxIterations = Number.isFinite(requested) ? Math.min(6, Math.max(1, Math.floor(requested))) : 6;
+  return { signal: controller.signal, deadline: Date.now() + timeoutMs, maxIterations, abortCause: () => controller.signal.reason?.abortCause, exhausted: () => controller.signal.aborted };
+}
+
+export function candidateSucceeded(candidate: any, abortCause?: string): boolean {
+  return !abortCause && candidate?.runStatus?.outcome === 'checked-draft';
+}
+
+export function preserveInitialCustomEquipment(candidate: any, context: ReturnType<typeof createRequirementContext>) {
+  const existing = context.inputSnapshot.existingDesign;
+  const prompt = String(context.inputSnapshot.prompt);
+  const removalClauses = Array.from(prompt.toLowerCase().matchAll(/\b(?:remove|delete|replace)\s+([^.;\n]+)/g)).map(match => match[1].replace(/^(?:the|all|this)\s+/, ''));
+  const custom = (existing?.components ?? []).filter((c: any) => c.type === 'custom' && !removalClauses.some(clause => clause.startsWith(String(c.name).toLowerCase()) || /^custom(?: components?)?\b/.test(clause)));
+  for (const original of custom) {
+    const index = (candidate.components ?? []).findIndex((c: any) => c.id === original.id);
+    if (index < 0) candidate.components.push(original);
+    else {
+      const proposed = candidate.components[index];
+      candidate.components[index] = { ...original, properties: { ...original.properties } };
+      for (const key of ['x', 'y']) {
+        if (proposed[key] !== undefined) candidate.components[index][key] = proposed[key];
+      }
+      for (const key of ['rotation', 'mirrorX', 'mirrorY']) {
+        if (proposed.properties?.[key] !== undefined) candidate.components[index].properties[key] = proposed.properties[key];
+      }
+    }
+  }
+  const present = new Set((candidate.components ?? []).map((c: any) => c.id));
+  const customIds = new Set(custom.map((c: any) => c.id));
+  candidate.wires ??= [];
+  const endpointKey = (wire: any) => [`${wire.fromComponentId}:${wire.fromTerminal}`,`${wire.toComponentId}:${wire.toTerminal}`].sort().join('|');
+  // Only new proposed connections indicate rewiring. Restoring one omitted
+  // branch must not suppress another branch sharing the same terminal.
+  const existingEdges = new Set((existing?.wires ?? []).map(endpointKey));
+  const sharedHubs = new Set((candidate.components ?? []).filter((component: any) => /^(?:battery$|busbar-|lynx-(?:distributor|power-in)$)/.test(component.type)).map((component: any) => component.id));
+  const replacementEdges = candidate.wires.filter((wire: any) => !existingEdges.has(endpointKey(wire)));
+  const requestedDisconnect = /\b(?:remove|delete|disconnect)\b[^.;\n]*\b(?:wire|wires|connection|connections)\b|\bdisconnect\b/i.test(prompt);
+  for (const original of existing?.wires ?? []) {
+    if (requestedDisconnect) continue;
+    if (!customIds.has(original.fromComponentId) && !customIds.has(original.toComponentId)) continue;
+    if (!present.has(original.fromComponentId) || !present.has(original.toComponentId)) continue;
+    const terminalRewired = replacementEdges.some((wire: any) => [
+      [original.fromComponentId, original.fromTerminal], [original.toComponentId, original.toTerminal],
+    ].some(([id, terminal]) => (customIds.has(id) || !sharedHubs.has(id)) &&
+      ((wire.fromComponentId === id && wire.fromTerminal === terminal) || (wire.toComponentId === id && wire.toTerminal === terminal))));
+    if (!terminalRewired && !candidate.wires.some((wire: any) => endpointKey(wire) === endpointKey(original))) candidate.wires.push(original);
+  }
+}
