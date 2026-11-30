@@ -42,8 +42,8 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
     if (value.status !== 'known') add(`analysis.${value.status}`, { severity: 'warning', category: 'unresolved', wireId: value.wireId, message: value.reason ?? 'Wire analysis is unresolved.', suggestion: 'Review the connected equipment and declared values. This wire has no verified sizing result.' });
     for (const message of value.issues) {
       const equipmentRating = /Set the continuous current rating|exceeds its [\d.]+A continuous rating/.test(message);
-      // An overload found in a known relay state remains an error even if another state is unresolved.
-      if (value.status !== 'known' && !equipmentRating) continue;
+      // Issues are verified checks, including those retained from a known relay state.
+      // An unresolved result in another state must not erase a proven conductor overload.
       const wire = equipmentRating ? input.wires.find(w => w.id === value.wireId) : undefined;
       add(equipmentRating ? 'analysis.equipment-rating' : 'analysis.wire-sizing', {severity: 'error', category: 'wire-sizing', wireId: value.wireId, message, ...(wire ? {componentIds: [wire.fromComponentId, wire.toComponentId]} : {})});
     }

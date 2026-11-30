@@ -45,3 +45,15 @@ it.each(['alternator','orion-dc-dc'])('keeps a battery-less %s supply explicit f
     expect(candidateDecision({components,review})).toMatchObject({stop:true,reason:'unsupported-calculations'});
   }
 });
+
+it('retains proven conductor overloads when an automatic relay has an unresolved open state',()=>{
+  const input=circuit(1,230);
+  input.wires=input.wires.map(w=>w.id==='a'?{...w,gauge:'18 AWG',length:30}:w);
+  const closed=buildDesignReview({...input,components:input.components.map(c=>c.id==='relay'?{...c,properties:{...c.properties,relayState:'closed'}}:c)},{valid:true,score:100,issues:[]});
+  const automatic=buildDesignReview(input,{valid:true,score:100,issues:[]});
+  const overloads=closed.issues.filter(i=>i.wireId==='a' && i.severity==='error' && /ampacity|voltage drop/.test(i.message));
+  expect(overloads).toHaveLength(2);
+  expect(automatic.analysis.wires.a.status).not.toBe('known');
+  expect(automatic.issues.some(i=>i.wireId==='a' && i.category==='unresolved')).toBe(true);
+  for(const issue of overloads) expect(automatic.issues.some(i=>i.wireId==='a' && i.severity==='error' && i.message===issue.message)).toBe(true);
+});

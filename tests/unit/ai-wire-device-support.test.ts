@@ -139,3 +139,20 @@ describe('AI request outcome presentation',()=>{
     for(const stopReason of ['client-disconnected','client-cancelled']) expect(aiRequestOutcome({...log,response:{stopReason,runStatus:{requestCompleted:false,outcome:'needs-review'}}})).toBe('cancelled');
   });
 });
+
+ it.each([
+  ['inverter',{dcInputAmps:200},'dc-positive','dc-negative'],
+  ['cerbo',{watts:12},'power-positive','power-negative'],
+  ['dc-load',{amps:200},'positive','negative'],
+ ] as const)('rejects an upstream %s consumer on a FET source network',(type,properties,positive,negative)=>{
+  const {components,wires}=fetCircuit();
+  components.push(c('upstream','busbar-positive'),c('consumer',type,properties));
+  wires.splice(wires.findIndex(w=>w.id==='input'),1,
+    w('source','alt','upstream','output-positive','pos-1'),
+    w('input','upstream','fet','pos-2','input-positive'));
+  wires.push(w('consumer-p','upstream','consumer','pos-3',positive),w('consumer-n','consumer','n',negative,'neg-5'));
+  const result=analyze(components,wires);
+  expect(result.components.fet.status).toBe('unsupported');
+  expect(result.wires.input.status).not.toBe('known');
+  expect(result.wires['consumer-p'].status==='known' && result.wires['consumer-p'].currentA===100).toBe(false);
+ });

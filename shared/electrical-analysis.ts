@@ -225,7 +225,10 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
   const splitterSource = (c: AnalysisComponent) => {
     const ids = splitterInputs.get(c.id)!;
     const sources = input.components.filter(s=>ids.has(s.id) && chargerTypes.includes(s.type));
-    if (sources.length !== 1 || Array.from(ids).some(id=>components.get(id)?.type === 'battery' || components.get(id)?.type === 'dc-load')) return undefined;
+    if (sources.length !== 1) return undefined;
+    // Only the source, isolator and passive conductors may share this input network.
+    // Any consumer here invalidates the source-current override on its branches.
+    if (Array.from(ids).some(id => id !== c.id && id !== sources[0].id && !dcPass.has(components.get(id)?.type ?? ''))) return undefined;
     const source = sources[0];
     // A converter's coupled input/output states need a separate model; do not under-count its shared battery return.
     if (source.type === 'orion-dc-dc') return undefined;
