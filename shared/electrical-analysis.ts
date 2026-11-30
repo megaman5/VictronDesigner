@@ -435,7 +435,8 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     const worst = new Map<string, { load: number; charge: number; byUnknown: [number, number] }>();
     const relayPorts = input.components.filter(c => c.type === 'cyrix-ct' && c.properties?.relayState === 'closed').flatMap(c =>
       ['batt-1-positive', 'batt-2-positive'].map(terminal => ({id: c.id, wires: (adjacency.get(c.id) ?? []).filter(w =>
-        (w.fromComponentId === c.id ? w.fromTerminal : w.toTerminal) === terminal)})));
+        (w.fromComponentId === c.id ? w.fromTerminal : w.toTerminal) === terminal)}))).filter(port =>
+        port.wires.every(w => { const ends = wireEnds.get(w.id); return ends && !poison.has(find(ends[0])) && batteryList.some(c => find(plus(c)) === find(ends[0])); }));
     const unknownLevels = [1e-6, 1];
     unknownLevels.forEach((unknownOhms, level) => {
       const wires = wireResistors(unknownOhms);
@@ -760,10 +761,14 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
   for (const device of input.components.filter(c => c.type === 'cyrix-ct' && c.properties?.relayState === 'closed')) {
     const rating = Number(device.properties?.amps ?? device.properties?.maxCurrent);
     const current = contactCurrents.get(device.id);
+    const mainWires = (adjacency.get(device.id) ?? []).filter(w => domains.get(w.id) === 'positive');
+    if (current === undefined && mainWires.length) {
+      result.components[device.id] = unresolved('Cyrix contact current is unresolved for this supply network. Verify its continuous rating manually; no supported battery-backed solution is available.', true);
+      continue;
+    }
     if (!(rating > 0) || current === undefined || current <= rating) continue;
     const message = `${device.name || device.type} current ${current.toFixed(1)}A exceeds its ${rating}A continuous rating.`;
-    for (const wire of adjacency.get(device.id) ?? []) {
-      if (domains.get(wire.id) !== 'positive') continue;
+    for (const wire of mainWires) {
       const value = result.wires[wire.id];
       if (value && !value.issues.includes(message)) value.issues.push(message);
     }

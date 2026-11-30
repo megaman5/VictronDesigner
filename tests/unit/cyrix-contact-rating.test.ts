@@ -33,3 +33,15 @@ describe('continuous relay contact rating',()=>{
     expect(Object.values(result.wires).flatMap(v=>v.issues).some(m=>/continuous rating/.test(m))).toBe(false);
   });
 });
+
+it.each(['alternator','orion-dc-dc'])('keeps a battery-less %s supply explicit for contact-rating review',type=>{
+  const components=[c('source',type,type==='alternator'?{amps:200,voltage:12}:{amps:200,inputVoltage:12,outputVoltage:12}),c('relay','cyrix-ct',{amps:120,relayState:'closed'}),c('load','dc-load',{amps:200}),c('n','busbar-negative')];
+  const wires=[w('s','source','relay','output-positive','batt-1-positive'),w('load','relay','load','batt-2-positive','positive'),w('ln','load','n','negative','neg-1'),w('sn','source','n','output-negative','neg-2'),w('g','relay','n','ground','neg-3')];
+  for (const extra of [[], [c('unrelated','battery',{voltage:12})]]) {
+    const review=buildDesignReview({components:[...components,...extra],wires,systemVoltage:12},{valid:true,score:100,issues:[]});
+    expect(review.analysis.wires.load.currentA).toBe(200);
+    expect(review.analysis.components.relay.status).toBe('unsupported');
+    expect(review.issues.some(i=>i.category==='unresolved' && /Cyrix contact current/.test(i.message))).toBe(true);
+    expect(candidateDecision({components,review})).toMatchObject({stop:true,reason:'unsupported-calculations'});
+  }
+});
