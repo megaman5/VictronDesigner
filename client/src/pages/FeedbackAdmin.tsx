@@ -1,3 +1,4 @@
+import { AdminLayout } from "@/components/AdminLayout";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,7 +10,6 @@ import {
   Mail, 
   Calendar, 
   Monitor, 
-  Trash2, 
   Eye,
   Download,
   Loader2,
@@ -17,7 +17,6 @@ import {
   LogIn,
   ShieldAlert,
   LogOut,
-  Activity,
   CheckCircle2,
   Circle,
   Send,
@@ -200,28 +199,6 @@ export default function FeedbackAdmin() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this feedback?")) return;
-
-    try {
-      const response = await fetch(`/api/feedback/${id}`, { method: "DELETE" });
-      if (!response.ok) throw new Error("Failed to delete feedback");
-      
-      toast({
-        title: "Success",
-        description: "Feedback deleted",
-      });
-      
-      loadFeedback();
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: "Failed to delete feedback",
-        variant: "destructive",
-      });
-    }
-  };
-
   const handleLoadState = (feedbackItem: Feedback) => {
     // Store the state in localStorage so the designer can load it
     localStorage.setItem("loadedFeedbackState", JSON.stringify({
@@ -340,41 +317,8 @@ export default function FeedbackAdmin() {
 
   // Admin view
   return (
-    <div className="min-h-screen bg-background">
-      <div className="container max-w-6xl py-8">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setLocation("/")}
-                className="gap-2"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                Back to Designer
-              </Button>
-            </div>
-            <h1 className="text-3xl font-bold">Feedback Admin</h1>
-            <p className="text-muted-foreground">
-              Signed in as {user.displayName} ({user.email})
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Badge variant="secondary" className="text-lg px-4 py-2">
-              {feedback.length} submissions
-            </Badge>
-            <Button variant="outline" size="sm" onClick={() => setLocation("/observability-admin")} className="gap-2">
-              <Activity className="h-4 w-4" />
-              Observability
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleLogout} className="gap-2">
-              <LogOut className="h-4 w-4" />
-              Sign Out
-            </Button>
-          </div>
-        </div>
-
+    <AdminLayout title="Feedback" description="Keep reports and suggestions together. Complete or reopen submissions without losing their history." user={user} onLogout={handleLogout}
+      actions={<Badge variant="secondary" className="px-3 py-2">{feedback.length} submissions</Badge>}>
         {feedback.length === 0 ? (
           <Alert>
             <MessageSquare className="h-4 w-4" />
@@ -438,13 +382,7 @@ export default function FeedbackAdmin() {
                       >
                         <Eye className="h-4 w-4" />
                       </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleDelete(item.id)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+
                     </div>
                   </div>
                 </CardHeader>
@@ -479,7 +417,7 @@ export default function FeedbackAdmin() {
             ))}
           </div>
         )}
-      </div>
+
 
       {/* Detail Dialog */}
       <Dialog open={!!selectedFeedback} onOpenChange={() => setSelectedFeedback(null)}>
@@ -583,6 +521,6 @@ export default function FeedbackAdmin() {
           )}
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminLayout>
   );
 }

@@ -1,3 +1,4 @@
+import { AdminLayout } from "@/components/AdminLayout";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
@@ -183,28 +184,23 @@ export default function AiUsageAdmin() {
 
   if (isLoading) {
     return (
-      <div className="p-8 flex items-center gap-2 text-muted-foreground">
+      <AdminLayout title="AI Usage" description="Spend and allowances"><div className="flex items-center gap-2 text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" /> Loading usage...
-      </div>
+      </div></AdminLayout>
     );
   }
 
   if (error) {
-    return <div className="p-8 text-destructive">Could not load usage. Admin access required.</div>;
+    return <AdminLayout title="AI Usage" description="Spend and allowances"><p role="alert" className="text-destructive">Could not load usage. Admin access required.</p></AdminLayout>;
   }
 
   return (
-    <div className="p-6 max-w-[1600px] mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">AI Usage</h1>
-        <p className="text-sm text-muted-foreground mt-1">
+    <AdminLayout title="AI Usage" description={<>
           Default allowance {usd(data?.defaultLifetimeLimitUsd ?? 0)} per user, with a{" "}
           {usd(data?.monthlyLimitUsd ?? 0)}/month rate cap. Both must pass for a request to run.
           Figures are estimates from published list prices, not a bill. Requests with no recorded
           token usage get a flat baseline estimate rather than being counted as free.
-        </p>
-      </div>
-
+      </>}>
       {users.length === 0 ? (
         <p className="text-sm text-muted-foreground">No platform-billed AI usage recorded yet.</p>
       ) : (
@@ -428,6 +424,6 @@ export default function AiUsageAdmin() {
           </Card>
         </>
       )}
-    </div>
+    </AdminLayout>
   );
 }
