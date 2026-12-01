@@ -52,14 +52,6 @@ class FeedbackStorage {
     return result || null;
   }
 
-  async delete(id: string): Promise<boolean> {
-    const result = await db.delete(feedback)
-      .where(eq(feedback.id, id))
-      .returning({ id: feedback.id });
-
-    return result.length > 0;
-  }
-
   async count(): Promise<number> {
     const [result] = await db.select({ count: count() }).from(feedback);
     return result?.count || 0;

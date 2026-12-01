@@ -1,6 +1,7 @@
+import { AdminLayout } from "@/components/AdminLayout";
 import { aiRequestOutcome, AI_REQUEST_LABELS, type AIRequestRecord } from "@shared/ai-request-outcome";
-import { useState, useEffect } from "react";
-import { useLocation } from "wouter";
+import { useState, useEffect, useRef } from "react";
+import { useLocation, useSearch } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -44,8 +45,6 @@ import {
   ShieldAlert,
   LogOut,
   RefreshCw,
-  Trash2,
-  MessageSquare,
   MousePointerClick,
   Timer,
   Monitor,
@@ -225,13 +224,20 @@ export default function ObservabilityAdmin() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [loading, setLoading] = useState(true);
+  const latestLoad = useRef(0);
+  const [loadError, setLoadError] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [analytics, setAnalytics] = useState<DailyAnalytics[]>([]);
   const [aiLogs, setAILogs] = useState<AILog[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [errors, setErrors] = useState<ErrorLog[]>([]);
   const [aiBreakdown, setAIBreakdown] = useState<AIBreakdown>({});
-  const [rangeDays, setRangeDays] = useState("30");
+  const search = useSearch();
+  const params = new URLSearchParams(search);
+  const rangeDays = TIME_RANGES.some(r => r.value === params.get("days")) ? params.get("days")! : "30";
+  const views = ["overview", "ai-logs", "sessions", "analytics", "errors", "top-events"];
+  const view = views.includes(params.get("view") ?? "") ? params.get("view")! : "overview";
   const [errorBreakdown, setErrorBreakdown] = useState<ErrorBreakdown | null>(null);
   const [topEvents, setTopEvents] = useState<TopEvent[]>([]);
   const [sessionMetrics, setSessionMetrics] = useState<SessionMetrics | null>(null);
@@ -264,7 +270,9 @@ export default function ObservabilityAdmin() {
   }, []);
 
   const loadData = async (days: string = rangeDays) => {
+    const requestId = ++latestLoad.current;
     setLoading(true);
+    setLoadError(false);
     try {
       const [statsRes, analyticsRes, aiLogsRes, sessionsRes, errorsRes, breakdownRes, errBreakdownRes, topEventsRes, sessionMetricsRes] = await Promise.all([
         fetch("/api/admin/observability/stats"),
@@ -278,11 +286,14 @@ export default function ObservabilityAdmin() {
         fetch(`/api/admin/observability/session-metrics?days=${days}`),
       ]);
 
+      if (requestId !== latestLoad.current) return;
       if (statsRes.status === 401 || statsRes.status === 403) {
+        setLoadError(true);
         toast({ title: "Access Denied", variant: "destructive" });
         return;
       }
 
+      if ([statsRes, analyticsRes, aiLogsRes, sessionsRes, errorsRes, breakdownRes, errBreakdownRes, topEventsRes, sessionMetricsRes].some(response => !response.ok)) throw new Error("Observability request failed");
       const [statsData, analyticsData, aiLogsData, sessionsData, errorsData, breakdownData, errBreakdownData, topEventsData, sessionMetricsData] = await Promise.all([
         statsRes.json(),
         analyticsRes.json(),
@@ -295,6 +306,8 @@ export default function ObservabilityAdmin() {
         sessionMetricsRes.json(),
       ]);
 
+      if (requestId !== latestLoad.current) return;
+      setLastUpdated(new Date());
       setStats(statsData);
       setAnalytics(analyticsData);
       setAILogs(aiLogsData);
@@ -305,10 +318,12 @@ export default function ObservabilityAdmin() {
       setTopEvents(topEventsData);
       setSessionMetrics(sessionMetricsData);
     } catch (error: any) {
+      if (requestId !== latestLoad.current) return;
+      setLoadError(true);
       console.error("Error loading data:", error);
       toast({ title: "Error", description: "Failed to load observability data", variant: "destructive" });
     } finally {
-      setLoading(false);
+      if (requestId === latestLoad.current) setLoading(false);
     }
   };
 
@@ -318,11 +333,11 @@ export default function ObservabilityAdmin() {
     } else if (authChecked) {
       setLoading(false);
     }
-  }, [authChecked, user]);
+    return () => { latestLoad.current++; };
+  }, [authChecked, user, rangeDays]);
 
   const handleRangeChange = (days: string) => {
-    setRangeDays(days);
-    loadData(days);
+    setLocation(`/observability-admin?view=${view}&days=${days}`);
   };
 
   const handleLogin = () => {
@@ -339,29 +354,6 @@ export default function ObservabilityAdmin() {
     }
   };
 
-  const handleCleanup = async () => {
-    if (!confirm("This will delete data older than 90 days. Continue?")) return;
-
-    try {
-      const response = await fetch("/api/admin/observability/cleanup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ retentionDays: 90 }),
-      });
-
-      if (response.ok) {
-        const result = await response.json();
-        toast({
-          title: "Cleanup Complete",
-          description: `Removed: ${result.sessionsRemoved} sessions, ${result.aiLogsRemoved} AI logs, ${result.eventsRemoved} events, ${result.errorsRemoved} errors`,
-        });
-        loadData();
-      }
-    } catch (error) {
-      toast({ title: "Cleanup Failed", variant: "destructive" });
-    }
-  };
-
   const formatDate = (timestamp: string) => {
     return new Date(timestamp).toLocaleString();
   };
@@ -372,7 +364,7 @@ export default function ObservabilityAdmin() {
   };
 
   // Loading state
-  if (!authChecked || loading) {
+  if (!authChecked || (loading && !stats)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
@@ -449,55 +441,29 @@ export default function ObservabilityAdmin() {
 
   // Admin dashboard
   return (
-    <div className="min-h-screen bg-background">
-      <div className="container max-w-7xl py-8">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <Button variant="ghost" size="sm" onClick={() => setLocation("/")} className="gap-2">
-                <ArrowLeft className="h-4 w-4" />
-                Back to Designer
-              </Button>
-            </div>
-            <h1 className="text-3xl font-bold flex items-center gap-2">
-              <Activity className="h-8 w-8" />
-              Observability Dashboard
-            </h1>
-            <p className="text-muted-foreground">
-              Signed in as {user.displayName} ({user.email})
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Select value={rangeDays} onValueChange={handleRangeChange}>
-              <SelectTrigger className="w-[160px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {TIME_RANGES.map((r) => (
-                  <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button variant="outline" size="sm" onClick={() => loadData()} className="gap-2">
-              <RefreshCw className="h-4 w-4" />
-              Refresh
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setLocation("/feedback-admin")} className="gap-2">
-              <MessageSquare className="h-4 w-4" />
-              Feedback
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleCleanup} className="gap-2">
-              <Trash2 className="h-4 w-4" />
-              Cleanup Old Data
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleLogout} className="gap-2">
-              <LogOut className="h-4 w-4" />
-              Sign Out
-            </Button>
-          </div>
+    <AdminLayout title="Observability" description="Explore AI requests, visitor activity and application errors. History stays available for review." user={user} onLogout={handleLogout}
+      actions={<>
+        <Select value={rangeDays} onValueChange={handleRangeChange}>
+          <SelectTrigger aria-label="Analytics time range" className="w-[160px]"><SelectValue /></SelectTrigger>
+          <SelectContent>{TIME_RANGES.map(r => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectContent>
+        </Select>
+        <Button variant="outline" size="sm" disabled={loading} onClick={() => loadData()} className="gap-2"><RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} />Refresh</Button>
+      </>}>
+      {loadError && <Alert variant="destructive"><AlertTriangle className="h-4 w-4" /><AlertTitle>Could not refresh observability</AlertTitle><AlertDescription>{lastUpdated ? "Showing the previously loaded data. " : "Data is unavailable. "}Use Refresh to try again.</AlertDescription></Alert>}
+      {lastUpdated && <p className="text-xs text-muted-foreground">Last refreshed {lastUpdated.toLocaleTimeString()}</p>}
+      <Tabs value={view} onValueChange={value => setLocation(`/observability-admin?view=${value}&days=${rangeDays}`)} className="space-y-6">
+        <div className="overflow-x-auto pb-1">
+          <TabsList aria-label="Observability views" className="h-auto w-max justify-start gap-1">
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="ai-logs">AI requests</TabsTrigger>
+            <TabsTrigger value="sessions">Sessions</TabsTrigger>
+            <TabsTrigger value="analytics">Daily analytics</TabsTrigger>
+            <TabsTrigger value="errors">Errors</TabsTrigger>
+            <TabsTrigger value="top-events">Events</TabsTrigger>
+          </TabsList>
         </div>
-
+        <p className="text-xs text-muted-foreground">Charts use the selected time range. Summary totals cover all history; request, session and error lists show the latest 50 records.</p>
+        <TabsContent value="overview" className="space-y-6">
         {/* Stats Cards */}
         {stats && (
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-8">
@@ -786,31 +752,7 @@ export default function ObservabilityAdmin() {
           </Card>
         )}
 
-        {/* Tabs for detailed data */}
-        <Tabs defaultValue="ai-logs" className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="ai-logs" className="gap-2">
-              <Cpu className="h-4 w-4" />
-              AI Logs ({aiLogs.length})
-            </TabsTrigger>
-            <TabsTrigger value="sessions" className="gap-2">
-              <Users className="h-4 w-4" />
-              Sessions ({sessions.length})
-            </TabsTrigger>
-            <TabsTrigger value="analytics" className="gap-2">
-              <TrendingUp className="h-4 w-4" />
-              Daily Analytics
-            </TabsTrigger>
-            <TabsTrigger value="errors" className="gap-2">
-              <AlertTriangle className="h-4 w-4" />
-              Errors ({errors.length})
-            </TabsTrigger>
-            <TabsTrigger value="top-events" className="gap-2">
-              <MousePointerClick className="h-4 w-4" />
-              Top Events
-            </TabsTrigger>
-          </TabsList>
-
+        </TabsContent>
           {/* Top Events Tab */}
           <TabsContent value="top-events">
             <Card>
@@ -1117,7 +1059,6 @@ export default function ObservabilityAdmin() {
             </Card>
           </TabsContent>
         </Tabs>
-      </div>
 
       {/* AI Log Detail Dialog */}
       <Dialog open={!!selectedAILog} onOpenChange={() => setSelectedAILog(null)}>
@@ -1576,6 +1517,6 @@ export default function ObservabilityAdmin() {
           )}
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminLayout>
   );
 }

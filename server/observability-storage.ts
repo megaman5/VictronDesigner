@@ -622,25 +622,6 @@ class ObservabilityStorage {
 
     return result;
   }
-
-  // Cleanup old data
-  async cleanupOldData(retentionDays: number = 90) {
-    const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
-
-    const [sessionsDeleted, aiLogsDeleted, eventsDeleted, errorsDeleted] = await Promise.all([
-      db.delete(sessions).where(sql`${sessions.startTime} < ${cutoffDate}`).returning({ id: sessions.id }),
-      db.delete(aiLogs).where(sql`${aiLogs.createdAt} < ${cutoffDate}`).returning({ id: aiLogs.id }),
-      db.delete(events).where(sql`${events.createdAt} < ${cutoffDate}`).returning({ id: events.id }),
-      db.delete(errorLogs).where(sql`${errorLogs.createdAt} < ${cutoffDate}`).returning({ id: errorLogs.id }),
-    ]);
-
-    return {
-      sessionsRemoved: sessionsDeleted.length,
-      aiLogsRemoved: aiLogsDeleted.length,
-      eventsRemoved: eventsDeleted.length,
-      errorsRemoved: errorsDeleted.length,
-    };
-  }
 }
 
 export const observabilityStorage = new ObservabilityStorage();

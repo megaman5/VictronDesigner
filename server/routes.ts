@@ -1805,16 +1805,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete("/api/feedback/:id", isAdmin, async (req, res) => {
-    try {
-      const deleted = await feedbackStorage.delete(req.params.id);
-      if (!deleted) {
-        return res.status(404).json({ error: "Feedback not found" });
-      }
-      res.json({ success: true });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
-    }
+  // Keep old clients from reaching the SPA fallback or deleting historical feedback.
+  app.delete("/api/feedback/:id", isAdmin, (_req, res) => {
+    res.status(410).json({ error: "Feedback history is retained. Deletion is disabled." });
   });
 
   app.get("/api/feedback-count", isAdmin, async (req, res) => {
@@ -2046,15 +2039,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Cleanup old data
-  app.post("/api/admin/observability/cleanup", isAdmin, async (req, res) => {
-    try {
-      const retentionDays = parseInt(req.body.retentionDays as string) || 90;
-      const result = await observabilityStorage.cleanupOldData(retentionDays);
-      res.json(result);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
-    }
+  // Retired admin action: history must remain available, including for old clients.
+  app.post("/api/admin/observability/cleanup", isAdmin, (_req, res) => {
+    res.status(410).json({ error: "Observability history is retained. Cleanup is disabled." });
   });
 
   // Track page view (called from client)

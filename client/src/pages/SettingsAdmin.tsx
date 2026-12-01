@@ -1,6 +1,7 @@
+import { AdminLayout } from "@/components/AdminLayout";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowLeft, Loader2, LogOut, Save, Settings } from "lucide-react";
+import { Loader2, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -183,26 +184,8 @@ export default function SettingsAdmin() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="container max-w-3xl py-8">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <Button variant="ghost" size="sm" onClick={() => setLocation("/")} className="gap-2 mb-2">
-              <ArrowLeft className="h-4 w-4" />
-              Back to Designer
-            </Button>
-            <h1 className="text-3xl font-bold flex items-center gap-2">
-              <Settings className="h-7 w-7" />
-              Admin Settings
-            </h1>
-            <p className="text-muted-foreground">Signed in as {user.displayName} ({user.email})</p>
-          </div>
-          <Button variant="outline" size="sm" onClick={handleLogout} className="gap-2">
-            <LogOut className="h-4 w-4" />
-            Sign Out
-          </Button>
-        </div>
-
+    <AdminLayout title="Settings" description="Manage the AI model and default wire routing for the designer." user={user} onLogout={handleLogout}>
+      <div className="max-w-3xl space-y-6">
         <Card>
           <CardHeader>
             <CardTitle>AI Model</CardTitle>
@@ -266,6 +249,6 @@ export default function SettingsAdmin() {
           </CardContent>
         </Card>
       </div>
-    </div>
+    </AdminLayout>
   );
 }
