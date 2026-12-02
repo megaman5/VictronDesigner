@@ -1,8 +1,8 @@
-import type { DesignRequirements } from './design-requirements';
+import { checkDesignRequirements, type DesignRequirements } from './design-requirements';
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-11-30.2';
+export const AI_POLICY_VERSION = '2026-12-02.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -14,9 +14,18 @@ export function wirePreflight(components: any[], requirements?: DesignRequiremen
   if (batteries.length && !protection) blockers.push({ kind: 'missing-equipment', message: 'Add battery overcurrent protection (a fuse or DC breaker), then run AI Wire. Wiring alone cannot add protection.', componentIds: batteries.map(c => c.id), suggestedType: 'fuse' });
   const mppts = components.filter(c => c.type === 'mppt');
   if (mppts.length && !components.some(c => c.type === 'solar-panel')) blockers.push({ kind: 'missing-equipment', message: 'Add the solar panels connected to your MPPT before running AI Wire.', componentIds: mppts.map(c => c.id), suggestedType: 'solar-panel' });
-  for (const requirement of requirements?.equipment ?? []) {
-    const count = components.filter(c => c.type === requirement.type || (requirement.type === 'inverter' && ['multiplus', 'quattro', 'phoenix-inverter'].includes(c.type))).length;
-    if (count < requirement.quantity) blockers.push({ kind: 'missing-equipment', message: `Add the requested ${requirement.quantity} ${requirement.type} before AI Wire; only ${count} are on the canvas.`, componentIds: [], suggestedType: requirement.type });
+  if (requirements && ((requirements.equipment?.length ?? 0) || requirements.aggregates?.some(r => r.type === 'solar-panel'))) {
+    // Equipment duty/count and PV wattage are independent of wiring. Battery
+    // bank capacity and voltage are not: series/parallel wiring can change them.
+    const equipmentIds = new Set((requirements.equipment ?? []).map(r => r.id));
+    const solarIds = new Set((requirements.aggregates ?? []).filter(r => r.type === 'solar-panel').map(r => r.id));
+    const check = checkDesignRequirements({...requirements, equipment: requirements.equipment ?? [], connections: requirements.connections ?? [], constraints: requirements.constraints ?? []}, components, [], requirements.dcVoltage);
+    for (const issue of check.issues) {
+      if (!equipmentIds.has(issue.ruleId) && !solarIds.has(issue.ruleId)) continue;
+      const required = requirements.equipment?.find(r => r.id === issue.ruleId);
+      const missingCount = required && !Object.keys(required.minimumProperties).length;
+      blockers.push({ kind: missingCount ? 'missing-equipment' : 'missing-specification', message: `${issue.message} Update the fixed equipment before AI Wire.`, componentIds: issue.componentIds, ...(missingCount ? {suggestedType: required.type} : {}) });
+    }
   }
   const positive = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0;
   for (const component of components) {
@@ -71,8 +80,8 @@ export function candidateDecision(candidate: any, minScore = 70) {
   const fixedIds = new Set((candidate.requirements?.fixedEquipment ?? []).map((c: any) => c.id));
   const blockedRating = issues.some((i: any) => i.severity === 'error' && !/connected circuit|connected custom/i.test(i.message) && (i.ruleId === 'analysis.equipment-rating' || /voltage mismatch|fuse.*(?:rating|undersized)|exceed.*(?:inverter|capacity)/i.test(i.message)) && i.componentIds?.some((id: string) => fixedIds.has(id)));
   const fixedCanvas = fixedIds.size > 0 && (candidate.components ?? []).every((c: any) => fixedIds.has(c.id));
-  const missingEquipment = fixedCanvas && wirePreflight(candidate.components ?? []).some(b => b.kind === 'missing-equipment');
-  if (blockedRating || missingEquipment) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
+  const fixedBlockers = fixedCanvas ? wirePreflight(candidate.components ?? [], candidate.requirements) : [];
+  if (blockedRating || fixedBlockers.length) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
   const repairable = issues.filter(isRepairableAIIssue);
   const unmet = candidate.requirementCheck?.issues?.length ?? 0;
   if (repairable.length || unmet) return { stop: false, reason: 'repairable-issues', continuationReasons: [...repairable.map((i: any) => i.message), ...(candidate.requirementCheck?.issues ?? []).map((i: any) => i.message)] };

@@ -44,6 +44,13 @@ const equipmentPatterns: [string, string][] = [
   ['ac-panel', 'ac (?:distribution )?panels?'], ['dc-load', 'dc loads?'], ['ac-load', 'ac loads?'],
 ];
 export function extractDesignRequirements(prompt: string, dcVoltage: number): DesignRequirements {
+  const originalPrompt = prompt;
+  // Dotted/parenthesized list markers are explicit. Bare markers need a
+  // consecutive list, otherwise a real quantity such as "2 batteries" wins.
+  const rows = Array.from(prompt.matchAll(/^[ \t]*(\d+)([.)])?[ \t]+(?=\S)/gm));
+  const bareList = rows.length >= 3 && rows.every((row, index) => Number(row[1]) === index + 1) &&
+    !rows.some(row => /^(?:batteries(?: bank)?|solar panels|mppts|mppt controllers|solar controllers|smartshunts|inverters|(?:tank|fuel|water) (?:senders|sensors)|(?:ac|dc) (?:distribution )?panels|(?:ac|dc) loads)\b/i.test(prompt.slice(row.index! + row[0].length)));
+  prompt = prompt.replace(/^[ \t]*(\d+)([.)])?[ \t]+(?=\S)/gm, (marker, _number, punctuation) => punctuation || bareList ? '' : marker);
   const equipment: DesignRequirements['equipment'] = [];
   const excludedAt = (index: number) => {
     const clause = prompt.slice(0, index).split(/[.;\n]/).at(-1) || '';
@@ -75,7 +82,7 @@ export function extractDesignRequirements(prompt: string, dcVoltage: number): De
     if (equipment.some(e => e.type === 'mppt')) interfaces.push({id:'interface.solar-monitoring',fromType:'mppt',fromTerminal:'ve-direct',toType:'cerbo',toTerminal:'ve-direct'});
   }
   const manualChecks = /remote (?:on.?off|switch|control)|mounting|approved|certified/i.test(prompt) ? ['Remote control, mounting and approval claims require manufacturer-specific manual review; labels alone do not verify them.'] : [];
-  return { version: 1, interfaces, manualChecks, mode: /\b(?:layout[ -]only|(?:no|without|exclude) (?:all |any )?wir(?:es|ing)\b(?!\s+changes?))\b/i.test(prompt) ? 'layout' : 'electrical', wireUnits: /\bmetric\b|mm[²2]/i.test(prompt) ? 'metric' : undefined, equipment, connections: [], aggregates, dcVoltage: requestedDCVoltage(prompt) ?? dcVoltage, constraints: prompt.trim() ? [prompt.trim()] : [], preferences: [], assumptions: [] };
+  return { version: 1, interfaces, manualChecks, mode: /\b(?:layout[ -]only|(?:no|without|exclude) (?:all |any )?wir(?:es|ing)\b(?!\s+changes?))\b/i.test(prompt) ? 'layout' : 'electrical', wireUnits: /\bmetric\b|mm[²2]/i.test(prompt) ? 'metric' : undefined, equipment, connections: [], aggregates, dcVoltage: requestedDCVoltage(prompt) ?? dcVoltage, constraints: originalPrompt.trim() ? [originalPrompt.trim()] : [], preferences: [], assumptions: [] };
 }
 
 // Only an explicit system/bank voltage changes the project. Converter ratios and
