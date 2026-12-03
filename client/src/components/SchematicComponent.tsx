@@ -210,7 +210,7 @@ export function SchematicComponent({
       }
 
       case "gx-touch":
-        return <svg width="180" height="120" viewBox="0 0 180 120"><rect x="10" y="10" width="160" height="100" rx="8" fill="#172331" stroke="#64748b" strokeWidth="3"/><rect x="22" y="22" width="136" height="68" fill="#193c59"/><text x="90" y="53" textAnchor="middle" fill="white" fontSize="13">GX TOUCH</text><text x="90" y="76" textAnchor="middle" fill="#93c5fd" fontSize="11">50 / 70</text><text x="90" y="107" textAnchor="middle" fill="white" fontSize="9">HDMI + USB POWER</text></svg>;
+        return <svg width="180" height="120" viewBox="0 0 180 120"><rect x="10" y="10" width="160" height="100" rx="8" fill="#172331" stroke="#64748b" strokeWidth="3"/><rect x="22" y="22" width="136" height="68" fill="#193c59"/><text x="90" y="53" textAnchor="middle" fill="white" fontSize="13">GX TOUCH</text><text x="90" y="76" textAnchor="middle" fill="#93c5fd" fontSize="11">{/70/.test(String(properties.model || name)) ? '70 — 7 inch' : /50/.test(String(properties.model || name)) ? '50 — 5 inch' : '50 / 70'}</text><text x="90" y="107" textAnchor="middle" fill="white" fontSize="9">HDMI + USB POWER</text></svg>;
       case "tank-sender":
         return <svg width="140" height="100" viewBox="0 0 140 100"><rect x="14" y="12" width="110" height="76" rx="8" fill="#334155" stroke="#94a3b8" strokeWidth="2"/><path d="M40 28v40h38" fill="none" stroke="#7dd3fc" strokeWidth="4"/><circle cx="78" cy="68" r="9" fill="#7dd3fc"/><text x="70" y="39" textAnchor="middle" fill="white" fontSize="10">RESISTIVE</text><text x="70" y="83" textAnchor="middle" fill="white" fontSize="9">TANK SENDER</text></svg>;
       case "cerbo":
@@ -736,6 +736,7 @@ export function SchematicComponent({
         );
       }
 
+      case "lynx-class-t-power-in":
       case "lynx-distributor":
         return (
           <svg width="220" height="100" viewBox="0 0 220 100">
@@ -744,14 +745,14 @@ export function SchematicComponent({
 
             {/* Top label */}
             <rect x="15" y="15" width="190" height="22" fill="hsl(var(--victron-blue))" rx="3" />
-            <text x="110" y="30" textAnchor="middle" className="fill-white text-xs font-bold">LYNX DISTRIBUTOR</text>
+            <text x="110" y="30" textAnchor="middle" className="fill-white text-xs font-bold">{type === 'lynx-class-t-power-in' ? 'LYNX CLASS-T POWER IN' : 'LYNX DISTRIBUTOR'}</text>
 
             {/* Busbar visualization */}
             <rect x="15" y="42" width="190" height="12" fill="#b87333" stroke="#8b5a2b" strokeWidth="1" rx="2" />
             <rect x="17" y="44" width="186" height="3" fill="#d4a574" opacity="0.5" />
 
             {/* Fuse slots */}
-            {[60, 100, 140, 180].map((x, i) => (
+            {(type === 'lynx-class-t-power-in' ? [60,100] : [60, 100, 140, 180]).map((x, i) => (
               <g key={i}>
                 <rect x={x - 15} y="58" width="30" height="25" fill="#1a1a1a" stroke="#333" strokeWidth="1" rx="2" />
                 <rect x={x - 10} y="62" width="20" height="10" fill="#333" rx="1" />

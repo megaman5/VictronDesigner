@@ -40,6 +40,7 @@ const victronComponents: Component[] = [
   { id: "argofet", name: "Argo FET Isolator", category: "victron" },
   { id: "cyrix-ct", name: "Cyrix-CT Combiner", category: "victron" },
   { id: "battery-balancer", name: "Battery Balancer", category: "victron" },
+  { id: "lynx-class-t-power-in", name: "Lynx Class-T Power In", category: "victron" },
   { id: "lynx-power-in", name: "Lynx Power In", category: "victron" },
   { id: "lynx-distributor", name: "Lynx Distributor", category: "victron" },
   { id: "lynx-shunt", name: "Lynx Shunt VE.Can", category: "victron" },

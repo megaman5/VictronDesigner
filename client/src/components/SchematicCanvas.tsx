@@ -1,3 +1,4 @@
+import { isLynxBusbarLink } from '@shared/lynx-connections';
 import { buildSchematicRoutes, schematicRoutingParts, type RoutePreview } from '@/lib/schematic-routing';
 import { useState, useRef, useMemo, useEffect } from "react";
 import { Grid3X3, ZoomIn, ZoomOut, Spline, Sliders, Eraser } from "lucide-react";
@@ -1227,6 +1228,7 @@ export function SchematicCanvas({
             const LABEL_X_PADDING = 6;
 
             const getWireLabelText = (wire: Wire): { primary: string; secondary: string } => {
+              if (isLynxBusbarLink(wire, components)) return {primary:'Lynx busbar',secondary:wire.polarity==='negative'?'−':'+'};
               if (viewMode === 'load') {
                 return {
                   primary: `${(wireCalculations[wire.id]?.current || 0).toFixed(1)}A`,
@@ -1644,7 +1646,7 @@ export function SchematicCanvas({
                   <path
                     d={path}
                     stroke={isSelected ? "hsl(var(--primary))" : getWireColor(wire.polarity)}
-                    strokeWidth={isSelected ? getWireThickness(wire.gauge) + 2 : getWireThickness(wire.gauge)}
+                    strokeWidth={isLynxBusbarLink(wire, components) ? (isSelected ? 10 : 8) : isSelected ? getWireThickness(wire.gauge) + 2 : getWireThickness(wire.gauge)}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     fill="none"

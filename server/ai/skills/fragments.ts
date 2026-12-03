@@ -23,6 +23,10 @@ const CONDITIONAL_TERMINAL_NOTES: Record<string, string> = {
 
 /** Notes that stop the model guessing at semantics it cannot see. */
 const TERMINAL_SEMANTICS: Record<string, string> = {
+  "lynx-class-t-power-in":
+    'Two Class-T fuse positions only (fuse-1 and fuse-2); battery positives go to these fused ports. Fuses are not included; declare the selected fuseRating.',
+  "lynx-distributor":
+    'F1-F4 are MEGA fused circuits; use bus-out-positive/negative to main-positive/negative for bolted busbar links between adjacent Lynx modules, not extra cables.',
   "lynx-shunt":
     "batt-* is the BATTERY side and bus-out-* is the SYSTEM side - they are not interchangeable",
   "lynx-smart-bms":

@@ -1,3 +1,4 @@
+import { isLynxBusbarLink } from './lynx-connections';
 import { DEVICE_DEFINITIONS } from './device-definitions';
 import { getACVoltage, getSupportedACVoltages, isSplitPhase } from './ac-voltage';
 import { calculateWireSize, conductorResistanceOhms, evaluateWireGauge, type InsulationType } from './wire-calculator';
@@ -5,7 +6,7 @@ import type { WireCalculation } from './schema';
 import { analyzePVCircuits, panelOperatingValue } from './pv-analysis';
 import { solveResistorNetwork, type Resistor } from './dc-network';
 
-export const ELECTRICAL_ENGINE_VERSION = '1.8.0';
+export const ELECTRICAL_ENGINE_VERSION = '1.8.1';
 export interface AnalysisComponent { id: string; type: string; name?: string; properties?: Record<string, any> }
 export interface AnalysisWire {
   id: string; fromComponentId: string; toComponentId: string;
@@ -36,7 +37,7 @@ const inverters = new Set(['inverter', 'multiplus', 'quattro', 'phoenix-inverter
 // Lynx Shunt / Smart BMS and BatteryProtect are series elements on the main
 // conductors, like a fuse or SmartShunt. A transfer switch passes whichever AC
 // source is selected.
-const dcPass = new Set(['busbar-positive', 'busbar-negative', 'dc-panel', 'fuse', 'dc-breaker', 'switch', 'smartshunt', 'lynx-distributor', 'lynx-power-in', 'lynx-shunt', 'lynx-smart-bms', 'battery-protect']);
+const dcPass = new Set(['busbar-positive', 'busbar-negative', 'dc-panel', 'fuse', 'dc-breaker', 'switch', 'smartshunt', 'lynx-class-t-power-in', 'lynx-distributor', 'lynx-power-in', 'lynx-shunt', 'lynx-smart-bms', 'battery-protect']);
 const acPass = new Set(['ac-panel', 'ac-breaker', 'transfer-switch']);
 // Monitoring and balancing devices draw milliamps to a few watts.
 const CERBO_TYPICAL_WATTS = 3; // Cerbo GX datasheet, without display/accessories
@@ -757,6 +758,11 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
         }
         if (analysis.calculation.status === 'error') analysis.issues.push(analysis.calculation.message ?? 'Conductor sizing failed.');
       }
+    }
+    if (isLynxBusbarLink(w,input.components)) {
+      analysis.status='unsupported';analysis.reason='Bolted Lynx busbar link: cable sizing does not apply. Verify module ratings and assembly compatibility against the manufacturer manual.';
+      analysis.source='Lynx busbar';analysis.issues=[];delete analysis.calculation;delete analysis.selectedGauge;
+      delete analysis.selectedGaugeAmpacityA;delete analysis.selectedGaugeVoltageDropPercent;
     }
     result.wires[w.id] = analysis;
   }

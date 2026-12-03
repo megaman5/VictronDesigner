@@ -352,6 +352,11 @@ export const TERMINAL_CONFIGS: Record<string, ComponentTerminalConfig> = {
   },
 };
 
+TERMINAL_CONFIGS['lynx-class-t-power-in'] = {
+  ...TERMINAL_CONFIGS['lynx-distributor'],
+  terminals: TERMINAL_CONFIGS['lynx-distributor'].terminals.filter(t=>!['fuse-3','fuse-4','neg-3','neg-4'].includes(t.id)),
+};
+
 export const TERMINAL_CONFIGS_EXTENDED: Record<string, ComponentTerminalConfig> = {
   inverter: {
     width: 160,

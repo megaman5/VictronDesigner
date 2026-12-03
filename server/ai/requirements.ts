@@ -5,6 +5,7 @@ import { buildDesignReview } from '../../shared/design-review';
 import { checkDesignRequirements, designRequirementsSchema, extractDesignRequirements, type RequirementCheck, requestedDCVoltage } from '../../shared/design-requirements';
 import { AI_POLICY_VERSION, isRepairableAIIssue } from '../../shared/ai-policy';
 import { ELECTRICAL_ENGINE_VERSION } from '../../shared/electrical-analysis';
+import { getComponentDimensions } from '../../client/src/lib/terminal-config';
 import { parseReferenceImage } from './reference-image';
 
 export function createRequirementContext(body: any) {
@@ -20,11 +21,18 @@ export function createRequirementContext(body: any) {
   if (Array.isArray(body.components) || body.existingDesign?.wires?.length) requirements.mode = "electrical";
   if (Array.isArray(body.components)) requirements.fixedEquipment = body.components.map((c: any) => ({ id: c.id, type: c.type, properties: c.properties }));
   const existing = body.components ?? body.existingDesign?.components ?? [];
+  // A controller-only edit must not silently discard existing panels.
+  const prompt = String(body.prompt || '');
+  if (body.existingDesign && /\b(?:replace|change|upgrade)\b/i.test(prompt) && /\bmppts?\b/i.test(prompt) && !/\b(?:panels?|arrays?|solar|pv|remove|delete)\b/i.test(prompt)) {
+    const watts = existing.filter((c:any)=>c.type==='solar-panel').reduce((sum:number,c:any)=>sum+Number(c.properties?.watts||0),0);
+    if (watts > 0) requirements.aggregates = [...(requirements.aggregates || []), {id:'aggregate.preserved-solar-power',type:'solar-panel',property:'watts',minimum:watts}];
+  }
+
   for (const connection of requirements.connections) {
     const a = existing.find((c: any) => c.id === connection.fromComponentId), b = existing.find((c: any) => c.id === connection.toComponentId);
     const battery = a?.type === 'battery' ? a : b?.type === 'battery' ? b : null;
     const other = battery === a ? b : a;
-    if (connection.polarity === 'positive' && battery && other && !['fuse', 'dc-breaker', 'lynx-distributor'].includes(other.type)) throw Object.assign(new Error('A required direct battery-positive connection conflicts with battery overcurrent protection. Require a protected path through a fuse or DC breaker instead.'), { status: 422, field: `requirements.connections.${connection.id}` });
+    if (connection.polarity === 'positive' && battery && other && !['fuse', 'dc-breaker', 'lynx-class-t-power-in', 'lynx-distributor'].includes(other.type)) throw Object.assign(new Error('A required direct battery-positive connection conflicts with battery overcurrent protection. Require a protected path through a fuse or DC breaker instead.'), { status: 422, field: `requirements.connections.${connection.id}` });
   }
   // Only the picture's size and hash are kept, so logs stay small and the
   // input hash still changes when the picture does.
@@ -132,6 +140,7 @@ export function preserveRepairEquipment(candidate: any, best: any, fixed: any[] 
     return original;
   });
   for (const remaining of Array.from(stableWires.values())) candidate.wires.push(...remaining);
+  if (!fixed.length && best?.components?.length) resolveCandidateCollisions(candidate, new Set(preserve.keys()));
 }
 // nginx closes proxied requests at 300s and non-streaming AI Wire sends no
 // bytes until it finishes, so the whole run must end comfortably before that.
@@ -156,8 +165,19 @@ export function candidateSucceeded(candidate: any, abortCause?: string): boolean
 }
 
 export function preserveInitialCustomEquipment(candidate: any, context: ReturnType<typeof createRequirementContext>) {
+  candidate.components=(candidate.components || []).map((c:any)=>({...c}));
   const existing = context.inputSnapshot.existingDesign;
   const prompt = String(context.inputSnapshot.prompt);
+  const placementRequested = /\b(?:move|rotate|mirror|layout|arrange|align|tidy|position|space|reorganize)\b/i.test(prompt);
+  const originalIds = new Set<string>((existing?.components || []).map((c:any)=>c.id));
+  if (!context.requirements.fixedEquipment?.length && !placementRequested) {
+    const originals=new Map<string,any>((existing?.components || []).map((c:any)=>[c.id,c]));
+    for (const c of candidate.components || []) {
+      const original=originals.get(c.id);
+      if (original) { c.x=original.x;c.y=original.y; }
+    }
+  }
+
   const removalClauses = Array.from(prompt.toLowerCase().matchAll(/\b(?:remove|delete|replace)\s+([^.;\n]+)/g)).map(match => match[1].replace(/^(?:the|all|this)\s+/, ''));
   const custom = (existing?.components ?? []).filter((c: any) => c.type === 'custom' && !removalClauses.some(clause => clause.startsWith(String(c.name).toLowerCase()) || /^custom(?: components?)?\b/.test(clause)));
   for (const original of custom) {
@@ -181,7 +201,7 @@ export function preserveInitialCustomEquipment(candidate: any, context: ReturnTy
   // Only new proposed connections indicate rewiring. Restoring one omitted
   // branch must not suppress another branch sharing the same terminal.
   const existingEdges = new Set((existing?.wires ?? []).map(endpointKey));
-  const sharedHubs = new Set((candidate.components ?? []).filter((component: any) => /^(?:battery$|busbar-|lynx-(?:distributor|power-in)$)/.test(component.type)).map((component: any) => component.id));
+  const sharedHubs = new Set((candidate.components ?? []).filter((component: any) => /^(?:battery$|busbar-|lynx-(?:distributor|power-in|class-t-power-in)$)/.test(component.type)).map((component: any) => component.id));
   const replacementEdges = candidate.wires.filter((wire: any) => !existingEdges.has(endpointKey(wire)));
   const requestedDisconnect = /\b(?:remove|delete|disconnect)\b[^.;\n]*\b(?:wire|wires|connection|connections)\b|\bdisconnect\b/i.test(prompt);
   for (const original of existing?.wires ?? []) {
@@ -193,5 +213,26 @@ export function preserveInitialCustomEquipment(candidate: any, context: ReturnTy
     ].some(([id, terminal]) => (customIds.has(id) || !sharedHubs.has(id)) &&
       ((wire.fromComponentId === id && wire.fromTerminal === terminal) || (wire.toComponentId === id && wire.toTerminal === terminal))));
     if (!terminalRewired && !candidate.wires.some((wire: any) => endpointKey(wire) === endpointKey(original))) candidate.wires.push(original);
+  }
+  if (!context.requirements.fixedEquipment?.length) resolveCandidateCollisions(candidate, originalIds, placementRequested ? originalIds : new Set());
+}
+
+/** Resolve layout only after restoration; never mutate shared best/input objects. */
+function resolveCandidateCollisions(candidate:any, preservedIds=new Set<string>(), requestedPositions=new Set<string>()) {
+  candidate.components=(candidate.components || []).map((c:any)=>({...c}));
+  const placed:any[]=[];
+  const ordered=[...candidate.components].sort((a:any,b:any)=>Number(a.type!=='custom')-Number(b.type!=='custom') || Number(!preservedIds.has(a.id))-Number(!preservedIds.has(b.id)));
+  for (const c of ordered) {
+    const size=getComponentDimensions(c.type,c.properties);
+    const overlaps=(p:any,gap=0)=>{const d=getComponentDimensions(p.type,p.properties);return c.x<p.x+d.width+gap && c.x+size.width+gap>p.x && c.y<p.y+d.height+gap && c.y+size.height+gap>p.y;};
+    if (!requestedPositions.has(c.id) && (!preservedIds.has(c.id) || placed.some(p=>overlaps(p)))) {
+      c.x=Math.max(60,c.x||60);c.y=Math.max(60,c.y||60);
+      for (let attempt=0;attempt<=placed.length;attempt++) {
+        const collisions=placed.filter(p=>overlaps(p,30));
+        if (!collisions.length) break;
+        c.y=Math.ceil(Math.max(...collisions.map(p=>p.y+getComponentDimensions(p.type,p.properties).height+60))/20)*20;
+      }
+    }
+    placed.push(c);
   }
 }

@@ -632,3 +632,12 @@ export const DEVICE_DEFINITIONS: Record<string, DeviceDefinition> = {
         usageNotes: "Primary charging source while driving. Most alternators are 12V or 24V with typical outputs of 60-200A. Use with Orion DC-DC charger for safe house battery charging.",
     },
 };
+
+// Class-T Power In has two fused battery connections, unlike the unfused Power In.
+DEVICE_DEFINITIONS['lynx-class-t-power-in'] = {
+    ...DEVICE_DEFINITIONS['lynx-distributor'], type:'lynx-class-t-power-in', name:'Lynx Class-T Power In',
+    description:'1000A Lynx busbars with two Class-T fuse holders. Fuses are purchased separately.',
+    terminals:DEVICE_DEFINITIONS['lynx-distributor'].terminals.filter(t=>!['fuse-3','fuse-4','neg-3','neg-4'].includes(t.id)).map(t=>({...t,description:t.id.startsWith('fuse-')?'Class-T fused battery/DC connection':t.description})),
+    wiringRules:['Bolt matching busbar terminals to adjacent Lynx modules.','Battery positives connect to fuse-1 or fuse-2, never directly to the unfused main bus.','Select the actual Class-T fuse rating; holders do not include fuses.'],
+    usageNotes:'Two Class-T fuse positions (225, 250, 300, 350 or 400A). Confirm M10 hardware compatibility and manufacturer limits.'
+};

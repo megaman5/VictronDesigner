@@ -9,6 +9,35 @@ export interface ReplyDraft {
 // greeting stays generic. Any feedback not listed falls back to the generic
 // template in buildReplyDraft(). Edit freely in the admin UI before sending.
 export const FEEDBACK_REPLY_DRAFTS: Record<string, ReplyDraft> = {
+  "30358486-e110-4ef5-909c-4710d3f42f7a": {
+    subject: "Re: your VictronDesigner feedback — Lynx and communications updates",
+    body: `Hi,
+
+Thank you for the useful suggestions. The Lynx modules now have module-to-module busbar terminals, and those connections appear as busbar links rather than cable labels. The library includes a dedicated Lynx Class-T Power In with two fused connections, alongside the four-position MEGA-fused Lynx Distributor. Used fuse positions are included separately in the shopping list; the holders do not include fuses.
+
+Cerbo GX, SmartShunt, MPPT, MultiPlus/Quattro and Lynx BMS/Shunt components have compatible VE.Direct, VE.Bus or VE.Can terminals as appropriate. The checker flags incompatible data connections. GX Touch uses separate HDMI and USB power connections.
+
+Fuse coordination, busbar hardware compatibility and manufacturer-specific control details still need manual review. The tool now calls those limits out rather than treating them as installation approval.
+
+Thanks for helping improve the tool. Please try it again and let us know how it works for your design.
+
+Sean
+VictronDesigner.com`,
+  },
+  "7291da84-75dd-4957-b29c-0aed759bffcc": {
+    subject: "Re: your VictronDesigner feedback — GX Touch 70 is available",
+    body: `Hi,
+
+The 7-inch GX Touch 70 is now available. In the Victron component library, choose "GX Touch 50 / 70 Display", place it on your diagram, then select "GX Touch 70 — 7 inch" under Display model in Properties.
+
+Connect both its HDMI and USB power terminals to the Cerbo GX. The checker flags missing or incompatible connections.
+
+Thanks for pointing out the missing display option. Please give it a try and let us know how it works for you.
+
+Sean
+VictronDesigner.com`,
+  },
+
   // Could not find/delete a component
   "2b8e7fe2-ef6f-459f-ab67-8bf6adc2dcc6": {
     subject: "Re: your VictronDesigner feedback — you can now delete components",

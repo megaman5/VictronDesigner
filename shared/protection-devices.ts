@@ -104,7 +104,7 @@ export const AC_BREAKER_RATINGS = [5, 10, 15, 20, 25, 30, 32, 40, 50, 63, 80, 10
 export const DC_PROTECTION_TYPES = new Set([
   "fuse",
   "dc-breaker",
-  "lynx-distributor",
+  "lynx-class-t-power-in", "lynx-distributor",
   "lynx-shunt",
   "lynx-smart-bms",
 ]);
