@@ -50,6 +50,15 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
     for (const message of value.status === 'known' ? value.ratedOutputWarnings ?? [] : []) add('analysis.rated-output', {severity: 'warning', category: 'wire-sizing', wireId: value.wireId, message, suggestion: 'Upsize this cable if the inverter may run at full power later (Victron sizes the battery cable for the inverter rating).'});
   }
   for (const [id, value] of Object.entries(analysis.components)) if (value.status === 'unsupported') add('analysis.component-unsupported', {severity:'warning', category:'unresolved', componentIds:[id], message:value.reason ?? 'Component analysis is unsupported.'});
+  for (const c of input.components.filter(c=>['lynx-distributor','lynx-class-t-power-in'].includes(c.type))) {
+    const used=input.wires.filter(w=>(w.fromComponentId===c.id && w.fromTerminal?.startsWith('fuse-')) || (w.toComponentId===c.id && w.toTerminal?.startsWith('fuse-')));
+    if (!used.length) continue;
+    const rating=Number(c.properties?.fuseRating);
+    if (!(rating>0) || (c.type==='lynx-class-t-power-in' && ![225,250,300,350,400].includes(rating))) add('analysis.equipment-rating',{severity:'error',category:'unresolved',componentIds:[c.id],message:`Set the installed ${c.type==='lynx-class-t-power-in'?'Class-T':'MEGA'} fuse rating for ${c.name || c.id}. Fuse holders alone do not provide protection.`});
+    // Several conductors on one slot share one fuse: do not certify their total
+    // from individual cable currents. The installation needs a slot-level review.
+    add('lynx.fuse-manual-review',{severity:'warning',category:'unresolved',componentIds:[c.id],message:`Verify each installed fuse in ${c.name || c.id} against its circuit current, cable rating and interrupt capacity; integrated fuse coordination is not calculated.`});
+  }
   const enriched = issues.map(issue => {
     const ruleId = (issue as ReviewIssue).ruleId ?? `legacy.${issue.category}.${electricalFingerprint(issue.message.replace(/\d+(\.\d+)?/g, '#').replace(/"[^"]*"/g, '#'))}`;
     const id = electricalFingerprint({ruleId, components: issue.componentIds ?? [], wires: issue.wireIds ?? [issue.wireId], message: issue.message});

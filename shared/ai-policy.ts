@@ -2,7 +2,7 @@ import { checkDesignRequirements, type DesignRequirements } from './design-requi
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-12-02.1';
+export const AI_POLICY_VERSION = '2026-12-03.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -10,8 +10,16 @@ export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds:
 export function wirePreflight(components: any[], requirements?: DesignRequirements): AIBlocker[] {
   const blockers: AIBlocker[] = [];
   const batteries = components.filter(c => c.type === 'battery');
-  const protection = components.some(c => ['fuse', 'dc-breaker', 'lynx-distributor'].includes(c.type));
+  const protection = components.some(c => ['fuse', 'dc-breaker', 'lynx-class-t-power-in', 'lynx-distributor'].includes(c.type));
   if (batteries.length && !protection) blockers.push({ kind: 'missing-equipment', message: 'Add battery overcurrent protection (a fuse or DC breaker), then run AI Wire. Wiring alone cannot add protection.', componentIds: batteries.map(c => c.id), suggestedType: 'fuse' });
+  // Series wiring can make a 24V bank from 12V batteries; it cannot turn a
+  // fixed 24V main inverter into a 12V device. A converter permits separate domains.
+  if (requirements && !components.some(c=>c.type==='orion-dc-dc')) {
+    for (const c of components.filter(c=>['inverter','multiplus','quattro','phoenix-inverter'].includes(c.type))) {
+      const voltage=Number(c.properties?.voltage);
+      if (voltage>0 && voltage!==requirements.dcVoltage) blockers.push({kind:'missing-specification',componentIds:[c.id],field:'voltage',message:`${c.name || c.id} is rated ${voltage}V but the project is ${requirements.dcVoltage}V. Confirm the intended system voltage or add the correct converter before AI Wire.`});
+    }
+  }
   const mppts = components.filter(c => c.type === 'mppt');
   if (mppts.length && !components.some(c => c.type === 'solar-panel')) blockers.push({ kind: 'missing-equipment', message: 'Add the solar panels connected to your MPPT before running AI Wire.', componentIds: mppts.map(c => c.id), suggestedType: 'solar-panel' });
   if (requirements && ((requirements.equipment?.length ?? 0) || requirements.aggregates?.some(r => r.type === 'solar-panel'))) {

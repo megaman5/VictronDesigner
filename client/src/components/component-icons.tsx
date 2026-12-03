@@ -284,6 +284,7 @@ const ICONS: Record<string, (p: IconProps) => JSX.Element> = {
   "busbar-negative": BusbarIcon,
   "lynx-power-in": LynxIcon,
   "lynx-distributor": LynxIcon,
+  "lynx-class-t-power-in": LynxIcon,
   "lynx-smart-bms": LynxIcon,
   cerbo: GxIcon,
   "gx-touch": (p: IconProps) => <Svg {...p}><rect x="2" y="4" width="20" height="15" rx="2"/><path d="M5 8h14M9 21h6M12 19v2"/></Svg>,

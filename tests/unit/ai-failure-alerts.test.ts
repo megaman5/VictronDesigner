@@ -70,7 +70,7 @@ describe("AI failure email delivery", () => {
   });
 });
 
-it('alerts for completed review drafts without calling them provider failures or leaking design content', async () => {
+it('suppresses review draft emails while retaining failure alerts', async () => {
   vi.resetModules();vi.clearAllMocks();
   const saved={...process.env};
   try {
@@ -78,17 +78,15 @@ it('alerts for completed review drafts without calling them provider failures or
     mail.createTransport.mockReturnValue(mail);mail.sendMail.mockResolvedValue({accepted:['admin@example.com']});
     const {notifyAIFailure}=await import('../../server/ai/failure-alerts');
     await notifyAIFailure({action:'wire-components',success:false,response:{stopReason:'unsupported-calculations',runStatus:{requestCompleted:true,outcome:'needs-review'}}});
-    expect(mail.sendMail).toHaveBeenCalledTimes(1);
-    const message=mail.sendMail.mock.calls[0][0];
-    expect(message.subject).toBe('VictronDesigner AI draft needs review');
-    expect(message.text).toContain('completed with a draft');expect(message.text).not.toContain('Unknown failure');
-    expect(message.text).toContain('https://www.victrondesigner.com/observability-admin');
+    await notifyAIFailure({action:'wire-components',success:false,response:{stopReason:'repeated-candidate',runStatus:{requestCompleted:true,outcome:'needs-review'}}});
+    expect(mail.createTransport).not.toHaveBeenCalled();
+    expect(mail.sendMail).not.toHaveBeenCalled();
     await notifyAIFailure({action:'wire-components',success:false,response:{stopReason:'preflight-blocked'}});
-    expect(mail.sendMail).toHaveBeenCalledTimes(1);
+    expect(mail.sendMail).not.toHaveBeenCalled();
     for(const stopReason of ['client-disconnected','client-cancelled']) await notifyAIFailure({action:'wire-components',success:false,response:{stopReason,runStatus:{requestCompleted:false,outcome:'needs-review'}}});
-    expect(mail.sendMail).toHaveBeenCalledTimes(1);
+    expect(mail.sendMail).not.toHaveBeenCalled();
     await notifyAIFailure({action:'wire-components',success:false,response:{stopReason:'run-deadline',runStatus:{requestCompleted:false,outcome:'needs-review'}}});
-    expect(mail.sendMail.mock.calls[1][0].text).toContain('reached its time limit');
-    expect(mail.sendMail.mock.calls[1][0].text).not.toContain('Unknown failure');
+    expect(mail.sendMail.mock.calls[0][0].text).toContain('reached its time limit');
+    expect(mail.sendMail.mock.calls[0][0].text).not.toContain('Unknown failure');
   } finally { process.env={...saved}; }
 });

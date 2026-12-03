@@ -64,6 +64,7 @@ const BATTERY_SIDE_DEVICES = new Set(["lynx-shunt", "lynx-smart-bms", "smartshun
 const INTERCHANGEABLE_SLOTS = new Set([
   "busbar-positive",
   "busbar-negative",
+  "lynx-class-t-power-in",
   "lynx-power-in",
   "dc-panel",
   "ac-panel",

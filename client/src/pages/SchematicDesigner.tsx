@@ -1119,7 +1119,7 @@ export default function SchematicDesigner() {
       // that once so the positive and negative sides agree and pass-through parts
       // (fuses, switches, series battery links) aren't left at a stale default or
       // shown as their device rating.
-      const TRUNK_INFRA = new Set(["battery", "fuse", "switch", "smartshunt", "battery-protect", "lynx-distributor", "lynx-power-in", "lynx-shunt", "lynx-smart-bms"]);
+      const TRUNK_INFRA = new Set(["battery", "fuse", "switch", "smartshunt", "battery-protect", "lynx-class-t-power-in", "lynx-distributor", "lynx-power-in", "lynx-shunt", "lynx-smart-bms"]);
       const isTrunkComp = (t?: string) => !!t && (TRUNK_INFRA.has(t) || t.includes("busbar"));
       const isTrunkWire = (wire.polarity === "positive" || wire.polarity === "negative") &&
         isTrunkComp(fromComp?.type) && isTrunkComp(toComp?.type);
@@ -1680,6 +1680,7 @@ export default function SchematicDesigner() {
         smartshunt: { voltage: systemVoltage },
         'shore-power': { voltage: 120, maxAmps: 30 },
         'transfer-switch': { switchType: 'manual', priority: 'source1' },
+        'lynx-class-t-power-in': { voltage: systemVoltage, maxCurrent: 1000, fuseRating: 225, fuseType: 'class-t' },
         'lynx-power-in': { voltage: systemVoltage, maxCurrent: 1000 },
         'lynx-distributor': { voltage: systemVoltage, maxCurrent: 1000, fuseRating: 125 },
         'lynx-shunt': { voltage: systemVoltage, maxCurrent: 1000, fuseRating: 400 },

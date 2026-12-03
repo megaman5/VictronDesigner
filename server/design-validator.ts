@@ -1,3 +1,4 @@
+import { isLynxFusedPort } from '../shared/lynx-connections';
 import { dcVoltageIssues } from '../shared/dc-voltage-domains';
 import type { SchematicComponent, Wire } from "@shared/schema";
 import { TERMINAL_CONFIGS, getComponentTerminals, getComponentDimensions } from "../client/src/lib/terminal-config";
@@ -62,7 +63,7 @@ export interface DesignMetrics {
  * Comprehensive design validation engine
  */
 const ANY_SYSTEM_VOLTAGE = new Set(["cerbo", "smartshunt", "bmv", "busbar-positive", "busbar-negative", "fuse", "dc-breaker", "switch",
-  "dc-panel", "lynx-distributor", "lynx-shunt", "lynx-power-in"]);
+  "dc-panel", "lynx-class-t-power-in", "lynx-distributor", "lynx-shunt", "lynx-power-in"]);
 
 export class DesignValidator {
   private components: SchematicComponent[];
@@ -307,7 +308,7 @@ export class DesignValidator {
         // Any overcurrent protection counts: a fuse of any family, a DC
         // breaker, or a Lynx module with a built-in fuse holder.
         const otherTerminal = wire.fromComponentId === battery.id ? wire.toTerminal : wire.fromTerminal;
-        const fusedPort = otherComp?.type !== "lynx-distributor" || /^fuse-[1-4]$/.test(otherTerminal ?? "");
+        const fusedPort = !["lynx-distributor","lynx-class-t-power-in"].includes(otherComp?.type ?? "") || isLynxFusedPort(otherComp?.type ?? "",otherTerminal);
         if (otherComp && DC_PROTECTION_TYPES.has(otherComp.type) && fusedPort) {
           hasImmediateFuse = true;
           fusedWireId = wire.id;
@@ -354,7 +355,7 @@ export class DesignValidator {
       if (posWires.some(w => {
         const other = this.components.find(c => c.id === (w.fromComponentId === battery.id ? w.toComponentId : w.fromComponentId));
         const terminal = w.fromComponentId === battery.id ? w.toTerminal : w.fromTerminal;
-        return !other || !DC_PROTECTION_TYPES.has(other.type) || (other.type === "lynx-distributor" && !/^fuse-[1-4]$/.test(terminal ?? ""));
+        return !other || !DC_PROTECTION_TYPES.has(other.type) || (["lynx-distributor","lynx-class-t-power-in"].includes(other.type) && !isLynxFusedPort(other.type,terminal));
       })) {
         // Point at a real part: the family and rating that suit this circuit,
         // rather than implying every system needs a 400A Class T.
@@ -495,7 +496,7 @@ export class DesignValidator {
     startTerminal: string,
     batteries: SchematicComponent[]
   ): SchematicComponent | null {
-    const PASS_THROUGH = new Set(["switch", "fuse", "busbar-negative", "lynx-distributor", "lynx-power-in", "lynx-shunt", "lynx-smart-bms"]);
+    const PASS_THROUGH = new Set(["switch", "fuse", "busbar-negative", "lynx-class-t-power-in", "lynx-distributor", "lynx-power-in", "lynx-shunt", "lynx-smart-bms"]);
     const batteryIds = new Set(batteries.map(b => b.id));
 
     // Queue of (componentId, terminalId | null). A null terminal means "entered
@@ -641,7 +642,7 @@ export class DesignValidator {
       const pos = used.filter(t => /pos/.test(t)), neg = used.filter(t => /neg/.test(t));
       if (c.type === "busbar-positive" || c.type === "busbar-negative") joined(c.id, used);
       else if (c.type === "lynx-power-in") { joined(c.id, pos); joined(c.id, neg); }
-      else if (c.type === "lynx-distributor") {
+      else if (["lynx-distributor","lynx-class-t-power-in"].includes(c.type)) {
         joined(c.id, ["main-positive", "bus-out-positive"]); joined(c.id, ["main-negative", "bus-out-negative", ...neg]);
         for (const t of used.filter(t => t.startsWith("fuse-"))) series.push({ comp: c, a: "main-positive", b: t });
       }
@@ -1300,7 +1301,7 @@ export class DesignValidator {
       const headRating = Number(head?.type === "fuse" ? head.properties?.fuseRating || head.properties?.amps
         : head?.type === "dc-breaker" ? head.properties?.amps || head.properties?.rating : 0) || 0;
       if (headRating > 0) return { amps: headRating, trunk: false, fuseBound: true };
-      const NEGLIGIBLE_DRAW = new Set(["cerbo", "bmv", "smartshunt", "battery-protect", "battery-balancer", "switch", "fuse", "dc-breaker", "lynx-distributor", "lynx-shunt"]);
+      const NEGLIGIBLE_DRAW = new Set(["cerbo", "bmv", "smartshunt", "battery-protect", "battery-balancer", "switch", "fuse", "dc-breaker", "lynx-class-t-power-in", "lynx-distributor", "lynx-shunt"]);
       const isNegligible = (id: string) => {
         const comp = this.components.find(c => c.id === id);
         return !comp || NEGLIGIBLE_DRAW.has(comp.type) || comp.type.includes("busbar");
@@ -1472,7 +1473,7 @@ export class DesignValidator {
         // trunk" computed the wrong number (whole-system load minus source,
         // which is 0 in a design with no loads yet) instead of falling
         // through to the branch below that reads the combiner's own rating.
-        const TRUNK_INFRA = new Set(["battery", "fuse", "switch", "smartshunt", "battery-protect", "lynx-distributor", "lynx-power-in", "lynx-shunt", "lynx-smart-bms"]);
+        const TRUNK_INFRA = new Set(["battery", "fuse", "switch", "smartshunt", "battery-protect", "lynx-class-t-power-in", "lynx-distributor", "lynx-power-in", "lynx-shunt", "lynx-smart-bms"]);
         const isTrunkComp = (t?: string) => !!t && (TRUNK_INFRA.has(t) || t.includes("busbar"));
         if (isTrunkComp(fromCompT?.type) && isTrunkComp(toCompT?.type)) {
           let loadA = 0;

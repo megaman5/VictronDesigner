@@ -2319,7 +2319,13 @@ export function PropertiesPanel({ selectedComponent, selectedWire, wireCalculati
                   </div>
                 )}
 
-                {['gx-touch', 'tank-sender'].includes(selectedComponent.type) && <p className="text-sm text-muted-foreground">{selectedComponent.type === 'gx-touch' ? 'Connect HDMI and USB power to the Cerbo GX. Use the component name to identify the 50 or 70 model.' : 'Two-wire resistive sender only. Connect signal and return to the same Cerbo tank input pair; verify resistance range and calibration in the manufacturer manual.'}</p>}
+                {['lynx-distributor','lynx-class-t-power-in'].includes(selectedComponent.type) && <div className="space-y-2">
+                  <Label htmlFor="lynx-fuse-rating">Installed fuse rating (each used slot)</Label>
+                  <Input id="lynx-fuse-rating" type="number" min="1" value={selectedComponent.properties?.fuseRating ?? ''} onChange={e=>onUpdateComponent?.(selectedComponent.id,{properties:{...selectedComponent.properties,fuseRating:Number(e.target.value)}})} />
+                  <p className="text-sm text-muted-foreground">{selectedComponent.type==='lynx-class-t-power-in'?'Two Class-T holders; use 225, 250, 300, 350 or 400A fuses.':'Four MEGA fuse holders.'} Fuses are separate items. This common rating applies to every used slot; verify each circuit against the manufacturer manual. Join adjacent modules through their busbar terminals.</p>
+                </div>}
+                {selectedComponent.type==='gx-touch' && <div className="space-y-2"><Label htmlFor="gx-display-model">Display model</Label><Select value={selectedComponent.properties?.model==='GX Touch 70' || /GX Touch 70/i.test(selectedComponent.name)?'GX Touch 70':'GX Touch 50'} onValueChange={model=>onUpdateComponent?.(selectedComponent.id,{name:`${model} Display`,properties:{...selectedComponent.properties,model}})}><SelectTrigger id="gx-display-model"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="GX Touch 50">GX Touch 50 — 5 inch</SelectItem><SelectItem value="GX Touch 70">GX Touch 70 — 7 inch</SelectItem></SelectContent></Select></div>}
+                {['gx-touch', 'tank-sender'].includes(selectedComponent.type) && <p className="text-sm text-muted-foreground">{selectedComponent.type === 'gx-touch' ? 'Connect both HDMI and USB power to the Cerbo GX. Select the display model above.' : 'Two-wire resistive sender only. Connect signal and return to the same Cerbo tank input pair; verify resistance range and calibration in the manufacturer manual.'}</p>}
                 {/* Switch / disconnect: current is calculated from the circuit, not entered */}
                 {selectedComponent.type === 'switch' && (() => {
                   const switchCurrent = getThroughCurrent(selectedComponent.id);

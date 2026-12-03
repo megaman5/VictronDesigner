@@ -1,3 +1,4 @@
+import { isLynxBusbarLink } from '../shared/lynx-connections';
 import type { Schematic, SchematicComponent, Wire } from "@shared/schema";
 import { validateDesign } from "./design-validator";
 import { calculateInverterDCInput, getACVoltage } from "./wire-calculator";
@@ -140,6 +141,10 @@ export function generateShoppingList(schematic: Schematic, wireGaugeFormat: Wire
         category = "Circuit Protection";
         description = `${comp.properties?.amps || comp.properties?.rating || 30}A ${comp.properties?.poles || 2}-pole AC circuit breaker`;
         break;
+      case "lynx-class-t-power-in":
+        category = "DC Distribution";
+        description = `Victron Lynx Class-T Power In (two holders; fit specified Class-T fuses separately, ${comp.properties?.fuseRating || "rating required"}A)`;
+        break;
       case "lynx-power-in":
         category = "DC Distribution";
         description = "Victron Lynx Power In (1000A busbar, unfused)";
@@ -178,7 +183,13 @@ export function generateShoppingList(schematic: Schematic, wireGaugeFormat: Wire
 
   // Aggregate wires by gauge
   const wiresByGauge = new Map<string, number>();
+  for (const c of components.filter(c=>['lynx-distributor','lynx-class-t-power-in'].includes(c.type))) {
+    const slots=new Set(wires.flatMap(w=>w.fromComponentId===c.id && w.fromTerminal?.startsWith('fuse-')?[w.fromTerminal]:w.toComponentId===c.id && w.toTerminal?.startsWith('fuse-')?[w.toTerminal]:[]));
+    if (slots.size) itemMap.set(`lynx-fuses-${c.id}`,{category:'Circuit Protection',item:`${c.type==='lynx-class-t-power-in'?'Class-T':'MEGA'} fuse`,quantity:slots.size,description:`${c.properties?.fuseRating || 'Rating required'}A — separate fuses for ${c.name}; verify each circuit`});
+  }
+
   wires.forEach((wire) => {
+    if (isLynxBusbarLink(wire,components)) return;
     const gauge = formatWireGauge(wire.gauge || "10 AWG", wireGaugeFormat);
     const length = wire.length || 5;
     wiresByGauge.set(gauge, (wiresByGauge.get(gauge) || 0) + length);
@@ -246,6 +257,7 @@ export function generateWireLabels(schematic: Schematic, wireGaugeFormat: WireGa
   ];
 
   wires.forEach((wire, index) => {
+    if (isLynxBusbarLink(wire,components)) return;
     const fromComp = componentMap.get(wire.fromComponentId);
     const toComp = componentMap.get(wire.toComponentId);
     
@@ -538,6 +550,7 @@ export function generateSystemReport(schematic: Schematic, wireGaugeFormat: Wire
     if (from && to) {
       const polarity = wire.polarity === "positive" ? "+" : wire.polarity === "negative" ? "-" : "~";
       report += `${i + 1}. ${from.name} → ${to.name}\n`;
+      if (isLynxBusbarLink(wire,components)) { report += '   Bolted Lynx busbar link — verify module/hardware compatibility.\n'; return; }
       report += `   Polarity: ${polarity} | Gauge: ${formatWireGauge(wire.gauge || "TBD", wireGaugeFormat)} | Length: ${formatWireLength(wire.length, lengthUnit)}\n`;
       
       // Calculate wire power
