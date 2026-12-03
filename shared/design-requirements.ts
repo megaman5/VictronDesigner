@@ -77,7 +77,7 @@ export function extractDesignRequirements(prompt: string, dcVoltage: number): De
   if (solar) aggregates.push({ id: 'aggregate.solar-power', type: 'solar-panel', property: 'watts', minimum: Number(solar[1]) * (solar[2].toLowerCase() === 'kw' ? 1000 : 1) });
   // Branded arrays are often described as "24 each ... 580W panels".
   // Their schematic can use grouped array components, so verify total power.
-  const countedSolar = prompt.match(/\b(\d+)\s+(?:each\s+)?(?:(?!\b\d+\s|\b(?:batter(?:y|ies)|and)\b)[^.;\n]){0,80}?\b(\d+(?:\.\d+)?)\s*w\s+(?:solar\s+)?panels?\b/i);
+  const countedSolar = prompt.match(/\b(\d+)\s+(?:each\s+(?:(?!\b\d+\s|\b(?:batter(?:y|ies)|and|with|mppts?|controllers?|inverters?)\b)[^.;\n]){0,80}?|(?=\d+(?:\.\d+)?\s*w))\b(\d+(?:\.\d+)?)\s*w\s+(?:solar\s+)?panels?\b/i);
   if (countedSolar && !excludedAt(countedSolar.index!)) aggregates.push({id:'aggregate.counted-solar-power',type:'solar-panel',property:'watts',minimum:Number(countedSolar[1])*Number(countedSolar[2])});
   const interfaces: NonNullable<DesignRequirements['interfaces']> = [];
   if (/\b(?:cerbo|gx)\b/i.test(prompt) && /monitor|ve[ .-]?(?:bus|direct)/i.test(prompt)) {

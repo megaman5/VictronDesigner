@@ -104,3 +104,13 @@ it('preserves custom feeds when a branch is added to the shared Class-T main bus
  const candidate={components:structuredClone(parts),wires:[added]};preserveInitialCustomEquipment(candidate,ctx);
  expect(candidate.wires.map(w=>w.id)).toEqual(['new','old']);
 });
+it.each([
+ 'Replace my 100/50 MPPT with a 400W panel',
+ 'Use 2 MPPT controllers with a single 580W panel',
+ 'Use 2 each MPPT controllers with a single 580W panel',
+])('does not use another device count or model suffix as a panel quantity: %s',prompt=>{
+ expect(extractDesignRequirements(prompt,12).aggregates).not.toContainEqual(expect.objectContaining({id:'aggregate.counted-solar-power'}));
+});
+it('retains directly counted panel wattage without a brand clause',()=>{
+ expect(extractDesignRequirements('Use 24 580W panels',48).aggregates).toContainEqual(expect.objectContaining({id:'aggregate.counted-solar-power',minimum:13920}));
+});
