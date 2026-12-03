@@ -16,9 +16,11 @@ Class-T ratings and holder count were checked against [Victron's system design m
 
 ## Verification
 
-Eleven focused regression cases cover aggregate preservation, fixed voltage stops, layout collision repair, Class-T port protection and busbar exports. In-memory replays of all nine daily requests confirm the lost-capacity edit is rejected, both recorded layout errors disappear and the mixed-voltage request stops for equipment review. No production prompts or responses are included here.
+Fifteen focused regression cases cover aggregate preservation, fixed voltage stops, layout collision repair, Class-T port protection and busbar exports. In-memory replays of all nine daily requests confirm the lost-capacity edit is rejected, both recorded layout errors disappear and the mixed-voltage request stops for equipment review. No production prompts or responses are included here.
 
-Browser verification uses a local fixture and placeholder credentials, without model calls or production database writes. The production build and TypeScript pass. Sol approved the second round at 9/10, independently running 69 focused tests. The first round caught crossing quantities and restoration ordering; both have caller-level regressions. The final full suite passed 807 tests with 5 skipped.
+Browser verification uses a local fixture and placeholder credentials, without model calls or production database writes. The production build and TypeScript pass. Sol approved the second round at 9/10, independently running 69 focused tests. The first round caught crossing quantities and restoration ordering; both have caller-level regressions. The final full suite passed 811 tests with 5 skipped.
+
+Automated PR review found that a controller quantity or model suffix could still attach to an unrelated panel phrase. Branded panel counts now require explicit “each”; directly counted wattage remains supported. Three negative regressions failed before this correction and pass afterward, alongside a direct-count positive case. TypeScript, production build and 56 focused checks pass.
 
 ## Feedback replies
 
