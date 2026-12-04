@@ -2,15 +2,19 @@ import { createHash } from 'node:crypto';
 import { restoreWireLengths } from './wire-lengths';
 import type { Response } from 'express';
 import { buildDesignReview } from '../../shared/design-review';
-import { checkDesignRequirements, designRequirementsSchema, extractDesignRequirements, type RequirementCheck, requestedDCVoltage } from '../../shared/design-requirements';
+import { checkDesignRequirements, designRequirementsSchema, extractDesignRequirements, type RequirementCheck, requestedDCVoltage, requestedInverterRatings } from '../../shared/design-requirements';
 import { AI_POLICY_VERSION, isRepairableAIIssue } from '../../shared/ai-policy';
-import { ELECTRICAL_ENGINE_VERSION } from '../../shared/electrical-analysis';
+import { ELECTRICAL_ENGINE_VERSION, converterRatio } from '../../shared/electrical-analysis';
 import { getComponentDimensions } from '../../client/src/lib/terminal-config';
 import { parseReferenceImage } from './reference-image';
 
 export function createRequirementContext(body: any) {
   const systemVoltage = (body.existingDesign || Array.isArray(body.components) ? undefined : requestedDCVoltage(String(body.prompt || ''))) ?? Number(body.systemVoltage ?? 12);
   if (!Number.isFinite(systemVoltage) || systemVoltage <= 0) throw Object.assign(new Error('Set a positive DC system voltage.'), {status:400});
+  const prompt = String(body.prompt || '');
+  const existing = body.components ?? body.existingDesign?.components ?? [];
+  const conflictingKit = requestedInverterRatings(prompt).find(r => r.voltage !== systemVoltage && !existing.some((c:any) => c.type === 'orion-dc-dc' && converterRatio(c)?.inV === systemVoltage && converterRatio(c)?.outV === r.voltage));
+  if (conflictingKit && !/\b(?:orion|dc[- ]?dc)\b/i.test(prompt)) throw Object.assign(new Error(`The requested inverter is rated ${conflictingKit.voltage}V but the project is ${systemVoltage}V. Confirm the intended project voltage in settings or specify the correct DC-DC converter. Existing battery ratings have not been changed.`), {status:422,field:'systemVoltage'});
   const parsed = designRequirementsSchema.safeParse(body.requirements || extractDesignRequirements(String(body.prompt || ''), systemVoltage));
   if (!parsed.success) throw Object.assign(new Error(`Invalid design requirements: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`), { status: 400 });
   const requirements = parsed.data;
@@ -20,9 +24,7 @@ export function createRequirementContext(body: any) {
   body.systemVoltage = systemVoltage;
   if (Array.isArray(body.components) || body.existingDesign?.wires?.length) requirements.mode = "electrical";
   if (Array.isArray(body.components)) requirements.fixedEquipment = body.components.map((c: any) => ({ id: c.id, type: c.type, properties: c.properties }));
-  const existing = body.components ?? body.existingDesign?.components ?? [];
   // A controller-only edit must not silently discard existing panels.
-  const prompt = String(body.prompt || '');
   if (body.existingDesign && /\b(?:replace|change|upgrade)\b/i.test(prompt) && /\bmppts?\b/i.test(prompt) && !/\b(?:panels?|arrays?|solar|pv|remove|delete)\b/i.test(prompt)) {
     const watts = existing.filter((c:any)=>c.type==='solar-panel').reduce((sum:number,c:any)=>sum+Number(c.properties?.watts||0),0);
     if (watts > 0) requirements.aggregates = [...(requirements.aggregates || []), {id:'aggregate.preserved-solar-power',type:'solar-panel',property:'watts',minimum:watts}];
@@ -81,7 +83,7 @@ export function prefersRequirementCandidate(candidate: RequirementCheck, best: R
   return candidate.issues.length < best.issues.length;
 }
 export function requirementFeedback(context: ReturnType<typeof createRequirementContext>, best?: any) {
-  return `\n\nREVIEWED REQUIREMENTS:\n${JSON.stringify(context.requirements)}\nUNMET REQUIREMENTS:\n${best?.requirementCheck?.issues.map((issue: any) => issue.message).join('\n') || 'None detected; preserve all requested equipment and circuits.'}\nPreserve unaffected component IDs, properties, names, and positions. Repair only equipment and connections affected by the listed issues. Never reduce requested load watts, peak current, battery capacity or change voltage ratings to improve a score. Do not claim manufacturer approval or installation certification. Sensor, data and remote control requests require explicit compatible terminals and connections; a name or property is not a circuit.`;
+  return `\n\nREVIEWED REQUIREMENTS:\n${JSON.stringify(context.requirements)}\nUNMET REQUIREMENTS:\n${best?.requirementCheck?.issues.map((issue: any) => issue.message).join('\n') || 'None detected; preserve all requested equipment and circuits.'}\nPreserve unaffected component IDs, properties, names, and positions. Repair only equipment and connections affected by the listed issues. Never reduce requested load watts, peak current, battery capacity or change voltage ratings to improve a score. Correct generated properties that contradict the explicit requested model; preserve supplied hardware ratings. Honor exactProperties model ratings: powerRating is apparent power in VA, not continuous watts; a 3000VA model must remain powerRating:3000. Wall mounts are accessories, not extra powered displays. Do not invent installed fuse ratings; leave unknown ratings for manual review. Do not claim manufacturer approval or installation certification. Sensor, data and remote control requests require explicit compatible terminals and connections; a name or property is not a circuit.`;
 }
 export function repairFeedback(candidate: any) {
   const issues = (candidate?.review?.issues ?? candidate?.validation?.issues ?? []).filter(isRepairableAIIssue);
@@ -94,7 +96,7 @@ export function reviewFeedback(candidate: any) {
 
 // Repairs preserve equipment outside the explicitly affected subgraph. Existing
 // manually supplied components are always fixed, even when their wiring is wrong.
-export function preserveRepairEquipment(candidate: any, best: any, fixed: any[] = [], allowWireLengthChanges = false) {
+export function preserveRepairEquipment(candidate: any, best: any, fixed: any[] = [], allowWireLengthChanges = false, context?: ReturnType<typeof createRequirementContext>) {
   const repairIssues = (best?.review?.issues ?? best?.validation?.issues ?? []).filter(isRepairableAIIssue);
   const affected = new Set<string>(repairIssues.flatMap((issue: any) => issue.componentIds || []));
   for (const issue of best?.requirementCheck?.issues || []) for (const id of issue.componentIds) affected.add(id);
@@ -115,6 +117,37 @@ export function preserveRepairEquipment(candidate: any, best: any, fixed: any[] 
             if (typeof previous === 'number' && !(Number(properties[field]) >= previous)) properties[field] = previous;
           }
           for (const field of ['voltage','inputVoltage','outputVoltage','acVoltage']) if (component.properties?.[field] !== undefined) properties[field] = component.properties[field];
+        }
+        // A generated value that violates an explicit model contract is not a
+        // requested rating. Permit only the exact requested correction; fixed
+        // canvas hardware is still restored unconditionally below.
+        for (const requirement of best?.requirements?.equipment ?? []) {
+          if (requirement.type !== component.type || (requirement.name && !component.name.toLowerCase().includes(requirement.name.toLowerCase()))) continue;
+          if (!best?.requirementCheck?.issues?.some((i:any) => i.ruleId === requirement.id && i.componentIds.includes(component.id))) continue;
+          for (const [field, expected] of Object.entries(requirement.exactProperties ?? {})) {
+            if (Number(component.properties?.[field]) !== expected && Number(proposed.properties?.[field]) === expected) properties[field] = expected;
+          }
+        }
+        // A new kit's single generated battery can also have inherited the
+        // old default voltage. Accept a proposed correction to the kit domain,
+        // preserving stored energy rather than an Ah value at the wrong voltage.
+        const targetVoltage = best?.requirements?.dcVoltage;
+        const originalIds = new Set((context?.inputSnapshot.existingDesign?.components ?? []).map((c:any)=>c.id));
+        const explicitBatteryVoltage = String(context?.inputSnapshot.prompt ?? '').match(/\b(12|24|48)\s*v\s+(?:\w+\s+){0,2}batter/i)?.[1];
+        if (context && component.type === 'battery' && !originalIds.has(component.id) &&
+            (best.components ?? []).filter((c:any)=>c.type==='battery').length === 1 &&
+            requestedInverterRatings(context.inputSnapshot.prompt).some(r=>r.voltage===targetVoltage) &&
+            (!explicitBatteryVoltage || Number(explicitBatteryVoltage)===targetVoltage) &&
+            best.requirementCheck?.issues?.some((i:any)=>i.ruleId==='requirement.bank-voltage' && i.componentIds.includes(component.id)) &&
+            Number(proposed.properties?.voltage)===targetVoltage) {
+          const oldVoltage = Number(component.properties?.voltage), oldCapacity = Number(component.properties?.capacity);
+          const minimumCapacity = Math.max(0, ...(best.requirements?.aggregates ?? []).filter((r:any)=>r.type==='battery' && r.property==='capacity').map((r:any)=>r.minimum));
+          if (oldVoltage > 0 && targetVoltage > 0 && oldVoltage !== targetVoltage &&
+              (!(oldCapacity > 0) || Number(proposed.properties?.capacity) * targetVoltage >= oldCapacity * oldVoltage) &&
+              (!minimumCapacity || Number(proposed.properties?.capacity) >= minimumCapacity)) {
+            properties.voltage = targetVoltage;
+            if (oldCapacity > 0 && Number(proposed.properties?.capacity) * targetVoltage >= oldCapacity * oldVoltage) properties.capacity = proposed.properties.capacity;
+          }
         }
         proposed.properties = properties;
       }

@@ -1,8 +1,8 @@
 import { checkDesignRequirements, type DesignRequirements } from './design-requirements';
 import { buildDesignReview } from './design-review';
-import { electricalFingerprint, ratedContinuousWatts } from './electrical-analysis';
+import { electricalFingerprint, ratedContinuousWatts, converterRatio } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-12-03.1';
+export const AI_POLICY_VERSION = '2026-12-04.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -14,10 +14,10 @@ export function wirePreflight(components: any[], requirements?: DesignRequiremen
   if (batteries.length && !protection) blockers.push({ kind: 'missing-equipment', message: 'Add battery overcurrent protection (a fuse or DC breaker), then run AI Wire. Wiring alone cannot add protection.', componentIds: batteries.map(c => c.id), suggestedType: 'fuse' });
   // Series wiring can make a 24V bank from 12V batteries; it cannot turn a
   // fixed 24V main inverter into a 12V device. A converter permits separate domains.
-  if (requirements && !components.some(c=>c.type==='orion-dc-dc')) {
+  if (requirements) {
     for (const c of components.filter(c=>['inverter','multiplus','quattro','phoenix-inverter'].includes(c.type))) {
       const voltage=Number(c.properties?.voltage);
-      if (voltage>0 && voltage!==requirements.dcVoltage) blockers.push({kind:'missing-specification',componentIds:[c.id],field:'voltage',message:`${c.name || c.id} is rated ${voltage}V but the project is ${requirements.dcVoltage}V. Confirm the intended system voltage or add the correct converter before AI Wire.`});
+      if (voltage>0 && voltage!==requirements.dcVoltage && !components.some(c => c.type === 'orion-dc-dc' && converterRatio(c)?.inV === requirements.dcVoltage && converterRatio(c)?.outV === voltage)) blockers.push({kind:'missing-specification',componentIds:[c.id],field:'voltage',message:`${c.name || c.id} is rated ${voltage}V but the project is ${requirements.dcVoltage}V. Confirm the intended system voltage or add the correct converter before AI Wire.`});
     }
   }
   const mppts = components.filter(c => c.type === 'mppt');
@@ -31,9 +31,13 @@ export function wirePreflight(components: any[], requirements?: DesignRequiremen
     for (const issue of check.issues) {
       if (!equipmentIds.has(issue.ruleId) && !solarIds.has(issue.ruleId)) continue;
       const required = requirements.equipment?.find(r => r.id === issue.ruleId);
-      const missingCount = required && !Object.keys(required.minimumProperties).length;
+      const missingCount = required && !Object.keys(required.minimumProperties).length && !Object.keys(required.exactProperties ?? {}).length;
       blockers.push({ kind: missingCount ? 'missing-equipment' : 'missing-specification', message: `${issue.message} Update the fixed equipment before AI Wire.`, componentIds: issue.componentIds, ...(missingCount ? {suggestedType: required.type} : {}) });
     }
+  }
+  if (components.some(c => ['inverter','multiplus','quattro','phoenix-inverter'].includes(c.type)) && !components.some(c => ['ac-load','blue-smart-charger'].includes(c.type))) {
+    const panels = components.filter(c => c.type === 'ac-panel');
+    if (panels.length) blockers.push({kind:'missing-specification',componentIds:panels.map(c=>c.id),field:'watts',message:'Add the intended AC loads with watts or amps before AI Wire. An AC distribution panel is not a load; wiring alone cannot supply the missing demand.'});
   }
   const positive = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0;
   for (const component of components) {

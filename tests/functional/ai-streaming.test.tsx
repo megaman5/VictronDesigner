@@ -19,9 +19,10 @@ beforeEach(() => {
   document.cookie = 'disclaimerAccepted=1; path=/';
 });
 afterEach(() => vi.unstubAllGlobals());
-function mount(stream: string | ReadableStream, prompt = 'A marine power system', wireResult?: unknown, submit = true) {
+function mount(stream: string | ReadableStream | { error: unknown }, prompt = 'A marine power system', wireResult?: unknown, submit = true) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url === '/api/ai-generate-system-stream') return { ok: true, body: typeof stream === 'string' ? new ReadableStream({ start(c) { c.enqueue(encoder.encode(stream)); c.close(); } }) : stream };
+    if (url === '/api/ai-generate-system-stream' && typeof stream === 'object' && 'error' in stream) return {ok:false,status:422,json:async()=>stream};
+    if (url === '/api/ai-generate-system-stream') return { ok: true, body: typeof stream === 'string' ? new ReadableStream({ start(c) { c.enqueue(encoder.encode(stream)); c.close(); } }) : stream as ReadableStream };
     if (url === '/api/ai-wire-components') return { ok: true, json: async () => wireResult };
     if (url === '/auth/user') return { ok: false };
     return { ok: true, json: async () => url.includes('custom-components') ? [] : {} };
@@ -35,6 +36,20 @@ function mount(stream: string | ReadableStream, prompt = 'A marine power system'
 }
 
 describe('AI streamed generation', () => {
+  it('shows the actionable pre-stream voltage conflict and preserves the existing canvas', async () => {
+    const message='The requested inverter is rated 48V but the project is 12V. Confirm the intended project voltage in settings.';
+    localStorage.setItem('autoSavedDiagramState', JSON.stringify({systemVoltage:12,components:[{id:'b',type:'battery',name:'Existing battery',x:100,y:100,properties:{voltage:12,capacity:200}}],wires:[]}));
+    mount({error:message},'Add a MultiPlus-II 48V/3000VA kit');
+    await waitFor(()=>expect(toast).toHaveBeenCalledWith(expect.objectContaining({variant:'destructive',description:message})));
+    expect(screen.getByTestId('test-canvas')).toHaveTextContent('Existing battery');
+    expect(screen.getByTestId('test-canvas')).toHaveAttribute('data-wires','[]');
+    expect(screen.getByTestId('input-ai-prompt')).toHaveValue('Add a MultiPlus-II 48V/3000VA kit');
+  });
+  it('retains a readable fallback when the pre-stream error body has no message', async () => {
+    mount({error:null});
+    await waitFor(()=>expect(toast).toHaveBeenCalledWith(expect.objectContaining({description:'Failed to generate system'})));
+  });
+
   it('draws complete equipment and connections before applying the final design', async () => {
     let controller!: ReadableStreamDefaultController;
     mount(new ReadableStream({ start(c) { controller = c; } }));

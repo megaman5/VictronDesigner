@@ -63,6 +63,13 @@ describe("Requirement-aware AI endpoints", () => {
   });
 
 
+
+  it.each(['/api/ai-generate-system','/api/ai-generate-system-iterative','/api/ai-generate-system-stream'])('explains a kit/project voltage conflict before calling a provider at %s',async endpoint=>{
+    const response=await fetch(`${baseUrl}${endpoint}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:'Add a MultiPlus-II 48V/3000VA kit',systemVoltage:12,existingDesign:{components:[{id:'b',type:'battery',properties:{voltage:12,capacity:200}}],wires:[]}})});
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({field:'systemVoltage',error:expect.stringMatching(/48V.*12V.*settings/)});
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
   it('returns incomplete requirements despite a perfect quality score', async () => {
     const response = await fetch(`${baseUrl}/api/ai-generate-system`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: '2 batteries and a solar panel' }) });
     const result = await response.json();

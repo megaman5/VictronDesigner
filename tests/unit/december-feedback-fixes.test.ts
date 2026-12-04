@@ -31,7 +31,7 @@ it('stops incompatible project/inverter fixed equipment, retaining series wiring
  const requirements=designRequirementsSchema.parse({dcVoltage:12,fixedEquipment:components});
  expect(candidateDecision({components,requirements,review:{issues:[{severity:'error',category:'electrical',message:'Unfused battery cable!'}]}})).toMatchObject({stop:true,reason:'fixed-equipment-needs-review'});
  expect(wirePreflight(components,{...requirements,dcVoltage:24})).toEqual([]);
- expect(wirePreflight([...components,c('orion','orion-dc-dc')],requirements)).toEqual([]);
+ expect(wirePreflight([...components,c('orion','orion-dc-dc',{inputVoltage:12,outputVoltage:24})],requirements)).toEqual([]);
 });
 it('retains unaffected placement and moves only newly generated parts out of collisions',()=>{
  const existing=c('f','fuse',{},100,100);

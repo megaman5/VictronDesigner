@@ -330,7 +330,7 @@ async function runCase(args: {
       );
 
       const repairCandidate = { components: rawComponents, wires: rawWires };
-      if (!editOutcome) preserveRepairEquipment(repairCandidate, best?.design, testCase.existingComponents ?? []);
+      if (!editOutcome) preserveRepairEquipment(repairCandidate, best?.design, testCase.existingComponents ?? [], context.allowWireLengthChanges, context);
       // Same repair pass production uses, so scores reflect what a user gets.
       const normalized = normalizeAIDesign(repairCandidate.components, repairCandidate.wires, testCase.systemVoltage, { existingWires: testCase.existingWires ?? [] });
       const design: any = { components: normalized.components, wires: normalized.wires };
