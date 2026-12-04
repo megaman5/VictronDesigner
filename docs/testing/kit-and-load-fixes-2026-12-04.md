@@ -75,3 +75,11 @@ unavailable. The conflicting VA prompt and benchmark context follow-ups were
 also corrected; generated battery correction respects explicit Ah minimums.
 Space-separated MultiPlus II model spelling remains a parser coverage follow-up.
 No usage figures were exposed by reviewers.
+
+## Automated PR review follow-up
+
+The bot found that change/upgrade-from phrasing still treated the old model as
+requested hardware. Both supplied prompts reproduced the erroneous 422 on a 48V
+project. Source-side recognition now includes `change` and `upgrade from`; the
+new model after `to` remains required. Both regressions fail before the change
+and pass afterward. No new delegate for this small finding.

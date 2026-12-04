@@ -101,3 +101,13 @@ it('does not trade away a requested Ah minimum when correcting a generated kit b
  preserveRepairEquipment(proposal,best,[],false,ctx);
  expect(proposal.components[0].properties).toEqual({voltage:12,capacity:400});
 });
+
+it.each([
+ 'Change my MultiPlus-II 12V/3000VA to a MultiPlus-II 48V/5000VA',
+ 'Upgrade from a MultiPlus-II 12V/3000VA to a MultiPlus-II 48V/5000VA',
+])('excludes the source inverter in a change or upgrade request: %s',prompt=>{
+ const existingDesign={components:[part('old','multiplus',{voltage:12,powerRating:3000})],wires:[]};
+ const ctx=createRequirementContext({prompt,systemVoltage:48,existingDesign});
+ expect(ctx.requirements.equipment.filter(e=>e.exactProperties).map(e=>e.exactProperties)).toEqual([{voltage:48,powerRating:5000}]);
+ expect(checkDesignRequirements(ctx.requirements,[part('new','multiplus',{voltage:48,powerRating:5000})],[],48).complete).toBe(true);
+});

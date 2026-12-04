@@ -52,7 +52,7 @@ function excludedEquipmentAt(prompt: string, index: number) {
 function replacedEquipmentAt(prompt: string, index: number) {
   // A model on the source side of "replace X with Y" is context, not requested hardware.
   const clause = prompt.slice(0, index).split(/[.;\n]/).at(-1) || '';
-  return /\b(?:replace|swap|instead of|remove|old|existing|current)\b(?:(?!\b(?:with|to|by|add|install|use)\b)[^.;\n])*$/i.test(clause);
+  return /\b(?:replace|swap|change|upgrade\s+from|instead of|remove|old|existing|current)\b(?:(?!\b(?:with|to|by|add|install|use)\b)[^.;\n])*$/i.test(clause);
 }
 
 /** Only explicit inverter model ratings; PV limits and charger ratios are not a main DC voltage. */
