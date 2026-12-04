@@ -882,7 +882,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // terminal ids and guessed wire gauges - before scoring the design.
         // Both are computable, so spending iterations on them is wasted.
         preserveInitialCustomEquipment(response, requirementContext);
-        preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges);
+        preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges, requirementContext);
         const normalized = normalizeAIDesign(response.components, (response.wires || []).map((wire: any, index: number) => ({ ...wire, id: wire.id || `wire-${index}-${wire.fromComponentId}-${wire.toComponentId}-${wire.polarity}` })), systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges, wireUnits: requirementContext.requirements.wireUnits });
         if (normalized.repairs.length > 0) {
           console.log(`[AI] Normalized design: ${normalized.repairs.length} repair(s)`);
@@ -1264,7 +1264,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // lists and whole-design replies. The first user-requested edit is free
         // to change equipment because bestDesign is still empty.
         preserveInitialCustomEquipment(response, requirementContext);
-        preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges);
+        preserveRepairEquipment(response, bestDesign, [], requirementContext.allowWireLengthChanges, requirementContext);
         const normalized = normalizeAIDesign(response.components, (response.wires || []).map((wire: any, index: number) => ({ ...wire, id: wire.id || `wire-${index}-${wire.fromComponentId}-${wire.toComponentId}-${wire.polarity}` })), systemVoltage, { existingWires: requirementContext.inputSnapshot.existingDesign?.wires ?? [], allowWireLengthChanges: requirementContext.allowWireLengthChanges, wireUnits: requirementContext.requirements.wireUnits });
         if (normalized.repairs.length > 0) {
           console.log(`[AI] Normalized design: ${normalized.repairs.length} repair(s)`);

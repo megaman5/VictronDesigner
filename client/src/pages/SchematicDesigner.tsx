@@ -731,7 +731,8 @@ export default function SchematicDesigner() {
       });
 
       if (!response.ok) {
-        throw new Error("Failed to generate system");
+        const failure = await response.json().catch(() => null);
+        throw new Error(typeof failure?.error === "string" && failure.error.trim() ? failure.error : "Failed to generate system");
       }
 
       const reader = response.body?.getReader();

@@ -10,6 +10,7 @@ export const designRequirementsSchema = z.object({
     id: z.string(), type: z.string(), name: z.string().optional(),
     quantity: z.number().int().min(1).max(1000).default(1), origin,
     minimumProperties: z.record(z.number().nonnegative()).default({}),
+    exactProperties: z.record(z.number().nonnegative()).optional(),
   })).default([]),
   connections: z.array(z.object({
     id: z.string(), fromComponentId: z.string(), toComponentId: z.string(),
@@ -43,6 +44,24 @@ const equipmentPatterns: [string, string][] = [
   ['cerbo', 'cerbo(?: gx)?'], ['gx-touch', 'gx touch(?: 50| 70)?'], ['tank-sender', '(?:tank|fuel|water) (?:senders?|sensors?)'], ['dc-panel', 'dc (?:distribution )?panels?'],
   ['ac-panel', 'ac (?:distribution )?panels?'], ['dc-load', 'dc loads?'], ['ac-load', 'ac loads?'],
 ];
+function excludedEquipmentAt(prompt: string, index: number) {
+  const clause = prompt.slice(0, index).split(/[.;\n]/).at(-1) || '';
+  return /(?:no|without|exclude|not)\b[^.;\n]*$/i.test(clause) && !/\b(?:but|include|with)\b/i.test(clause.split(/(?:no|without|exclude|not)\b/i).at(-1) || '');
+}
+
+function replacedEquipmentAt(prompt: string, index: number) {
+  // A model on the source side of "replace X with Y" is context, not requested hardware.
+  const clause = prompt.slice(0, index).split(/[.;\n]/).at(-1) || '';
+  return /\b(?:replace|swap|change|upgrade\s+from|instead of|remove|old|existing|current)\b(?:(?!\b(?:with|to|by|add|install|use)\b)[^.;\n])*$/i.test(clause);
+}
+
+/** Only explicit inverter model ratings; PV limits and charger ratios are not a main DC voltage. */
+export function requestedInverterRatings(prompt: string) {
+  return Array.from(prompt.matchAll(/\b(multiplus(?:-ii)?|quattro|phoenix(?:[- ]inverter)?)\s+(12|24|48)\s*v?\s*\/\s*(\d{3,5})\s*(?:va\b|\/)/gi))
+    .filter(match => !excludedEquipmentAt(prompt, match.index!) && !replacedEquipmentAt(prompt, match.index!))
+    .map(match => ({ index: match.index!, type: /^multiplus/i.test(match[1]) ? 'multiplus' : /^quattro/i.test(match[1]) ? 'quattro' : 'phoenix-inverter', voltage: Number(match[2]), powerRating: Number(match[3]) }));
+}
+
 export function extractDesignRequirements(prompt: string, dcVoltage: number): DesignRequirements {
   const originalPrompt = prompt;
   // Dotted/parenthesized list markers are explicit. Bare markers need a
@@ -52,14 +71,14 @@ export function extractDesignRequirements(prompt: string, dcVoltage: number): De
     !rows.some(row => /^(?:batteries(?: bank)?|solar panels|mppts|mppt controllers|solar controllers|smartshunts|inverters|(?:tank|fuel|water) (?:senders|sensors)|(?:ac|dc) (?:distribution )?panels|(?:ac|dc) loads)\b/i.test(prompt.slice(row.index! + row[0].length)));
   prompt = prompt.replace(/^[ \t]*(\d+)([.)])?[ \t]+(?=\S)/gm, (marker, _number, punctuation) => punctuation || bareList ? '' : marker);
   const equipment: DesignRequirements['equipment'] = [];
-  const excludedAt = (index: number) => {
-    const clause = prompt.slice(0, index).split(/[.;\n]/).at(-1) || '';
-    return /(?:no|without|exclude|not)\b[^.;\n]*$/i.test(clause) && !/\b(?:but|include|with)\b/i.test(clause.split(/(?:no|without|exclude|not)\b/i).at(-1) || '');
-  };
+  const excludedAt = (index: number) => excludedEquipmentAt(prompt, index);
+  const inverterRatings = requestedInverterRatings(prompt);
   for (const [type, pattern] of equipmentPatterns) {
     const regex = new RegExp(`\\b(?:(\\d+)\\s+)?(${pattern})\\b`, 'gi');
     for (const match of Array.from(prompt.matchAll(regex))) {
-      if (excludedAt(match.index!)) continue;
+      if (excludedAt(match.index!) || (['multiplus','inverter'].includes(type) && replacedEquipmentAt(prompt, match.index!))) continue;
+      // A mounting accessory is not a second powered display.
+      if (type === 'gx-touch' && /^(?:\s+(?:50|70))?\s+(?:wall\s+)?mount(?:ing)?\b/i.test(prompt.slice(match.index! + match[0].length))) continue;
       // A model suffix such as 100/50 MPPT or 2012 inverter is not a quantity.
       if (match[1] && (Number(match[1]) > 1000 || /[\d/|.-]$/.test(prompt.slice(0, match.index!)))) { match[1] = ''; }
       equipment.push({ id: `equipment-${equipment.length + 1}`, type, quantity: Math.max(1, Math.min(Number(match[1] || 1), 1000)), origin: 'explicit', minimumProperties: {} });
@@ -70,15 +89,23 @@ export function extractDesignRequirements(prompt: string, dcVoltage: number): De
     const property = /a/i.test(match[2]) ? 'amps' : 'watts';
     equipment.push({id:`load-duty-${equipment.length+1}`,type:'dc-load',name:match[3],quantity:1,origin:'explicit',minimumProperties:{[property]:Number(match[1])*(match[2].toLowerCase()==='kw'?1000:1)}});
   }
+  for (const rating of inverterRatings) {
+    // Attach the model contract to its matching mention, without creating a second inverter.
+    const requirement = equipment.find(e => e.type === rating.type && !e.exactProperties);
+    if (requirement) requirement.exactProperties = { voltage: rating.voltage, powerRating: rating.powerRating };
+    else equipment.push({ id: `inverter-model-${equipment.length + 1}`, type: rating.type, quantity: 1, origin: 'explicit', minimumProperties: {}, exactProperties: { voltage: rating.voltage, powerRating: rating.powerRating } });
+  }
   const aggregates: NonNullable<DesignRequirements['aggregates']> = [];
   const capacity = prompt.match(/\b(\d+(?:\.\d+)?)\s*ah\s+(?:\w+\s+){0,2}batter/i);
-  if (capacity) aggregates.push({ id: 'aggregate.battery-capacity', type: 'battery', property: 'capacity', minimum: Number(capacity[1]) });
+  if (capacity && !excludedAt(capacity.index!)) aggregates.push({ id: 'aggregate.battery-capacity', type: 'battery', property: 'capacity', minimum: Number(capacity[1]) });
   const solar = prompt.match(/\b(\d+(?:\.\d+)?)\s*(kw|w)\s+(?:solar|pv)\b/i);
-  if (solar) aggregates.push({ id: 'aggregate.solar-power', type: 'solar-panel', property: 'watts', minimum: Number(solar[1]) * (solar[2].toLowerCase() === 'kw' ? 1000 : 1) });
+  if (solar && !excludedAt(solar.index!)) aggregates.push({ id: 'aggregate.solar-power', type: 'solar-panel', property: 'watts', minimum: Number(solar[1]) * (solar[2].toLowerCase() === 'kw' ? 1000 : 1) });
   // Branded arrays are often described as "24 each ... 580W panels".
   // Their schematic can use grouped array components, so verify total power.
   const countedSolar = prompt.match(/\b(\d+)\s+(?:each\s+(?:(?!\b\d+\s|\b(?:batter(?:y|ies)|and|with|mppts?|controllers?|inverters?)\b)[^.;\n]){0,80}?|(?=\d+(?:\.\d+)?\s*w))\b(\d+(?:\.\d+)?)\s*w\s+(?:solar\s+)?panels?\b/i);
   if (countedSolar && !excludedAt(countedSolar.index!)) aggregates.push({id:'aggregate.counted-solar-power',type:'solar-panel',property:'watts',minimum:Number(countedSolar[1])*Number(countedSolar[2])});
+  const multipliedSolar = prompt.match(/\b(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\s*w\s+(?:(?:monocrystalline|polycrystalline)\s+)?(?:solar\s+)?(?:pv\s+)?(?:panels?|modules?)\b/i);
+  if (multipliedSolar && !excludedAt(multipliedSolar.index!)) aggregates.push({id:'aggregate.multiplied-solar-power',type:'solar-panel',property:'watts',minimum:Number(multipliedSolar[1])*Number(multipliedSolar[2])});
   const interfaces: NonNullable<DesignRequirements['interfaces']> = [];
   if (/\b(?:cerbo|gx)\b/i.test(prompt) && /monitor|ve[ .-]?(?:bus|direct)/i.test(prompt)) {
     if (equipment.some(e => ['inverter','multiplus'].includes(e.type))) interfaces.push({id:'interface.inverter-monitoring',fromType:'inverter',fromTerminal:'ve-bus',toType:'cerbo',toTerminal:'ve-bus'});
@@ -100,7 +127,8 @@ export function requestedDCVoltage(prompt: string): number | undefined {
     if (/start(?:er|ing)|aux(?:iliary)?|charger/i.test(match[0]) || /^\s+chargers?\b/i.test(suffix)) continue;
     return Number(match[1]);
   }
-  return undefined;
+  const voltages = new Set(requestedInverterRatings(prompt).map(r => r.voltage));
+  return voltages.size === 1 ? Array.from(voltages)[0] : undefined;
 }
 
 function typeMatches(actual: string, required: string) {
@@ -109,17 +137,17 @@ function typeMatches(actual: string, required: string) {
 export function checkDesignRequirements(requirements: DesignRequirements, components: SchematicComponent[], wires: Wire[], systemVoltage: number): RequirementCheck {
   const issues: RequirementIssue[] = [];
   const add = (id: string, message: string, componentIds: string[] = []) => issues.push({ ruleId: id, severity: 'error', category: 'requirements', message, componentIds });
-  if (components.some(c => c.type === 'battery') && !findBatteryBanks(components, wires).some(bank => bank.bankVoltage === requirements.dcVoltage)) add('requirement.bank-voltage', `No battery bank matches the requested ${requirements.dcVoltage}V DC domain. Preserve the requested voltage; do not relabel batteries.`, components.filter(c => c.type === 'battery').map(c => c.id));
+  if (components.some(c => c.type === 'battery') && !findBatteryBanks(components, wires).some(bank => bank.bankVoltage === requirements.dcVoltage)) add('requirement.bank-voltage', `No battery bank matches the requested ${requirements.dcVoltage}V DC domain. Preserve the requested voltage; do not relabel supplied batteries. Correct generated properties only when they contradict the requested model.`, components.filter(c => c.type === 'battery').map(c => c.id));
   if (requirements.dcVoltage !== systemVoltage) add('requirement.dc-voltage', `Requested ${requirements.dcVoltage}V DC; design uses ${systemVoltage}V DC.`);
   for (const requirement of requirements.equipment) {
     const named = components.filter(component => typeMatches(component.type, requirement.type) && (!requirement.name || component.name.toLowerCase().includes(requirement.name.toLowerCase())));
-    const matches = named.filter(component => Object.entries(requirement.minimumProperties).every(([key, value]) => {
+    const matches = named.filter(component => Object.entries(requirement.exactProperties ?? {}).every(([key, value]) => Number(component.properties?.[key]) === value) && Object.entries(requirement.minimumProperties).every(([key, value]) => {
       const p = component.properties ?? {}, voltage = Number(p.voltage ?? systemVoltage);
       const watts = Math.max(Number(p.watts ?? p.power ?? 0), Number(p.amps ?? 0) * voltage);
       const actual = key === 'amps' ? (voltage > 0 ? watts / voltage : 0) : key === 'watts' ? watts : Number(p[key]);
       return actual >= value;
     }));
-    if (matches.length < requirement.quantity) add(requirement.id, `Requires ${requirement.quantity} ${requirement.name || requirement.type}; found ${matches.length} meeting the requested specifications.`, named.map(component => component.id));
+    if (matches.length < requirement.quantity) add(requirement.id, `Requires ${requirement.quantity} ${requirement.name || requirement.type}; found ${matches.length} meeting the requested specifications${requirement.exactProperties ? ` (${Object.entries(requirement.exactProperties).map(([key,value])=>`${key}=${value}`).join(', ')}; powerRating is VA, not watts)` : ''}.`, named.map(component => component.id));
   }
   for (const requirement of requirements.connections) {
     const matches = wires.filter(wire => (!requirement.polarity || wire.polarity === requirement.polarity) && (!requirement.gauge || wire.gauge?.replace(/\s*AWG$/i, '').trim() === requirement.gauge.replace(/\s*AWG$/i, '').trim()) &&

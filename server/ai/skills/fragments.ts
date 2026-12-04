@@ -181,7 +181,7 @@ export function requiredPropertiesFragment(): string {
     '  LED lights 10-50W, fridge 50-150W, water pump 50-100W, microwave 1000-1500W, A/C 1000-1800W',
     '  ❌ WRONG: {"watts": 0} or omitting properties entirely - validation FAILS',
     '- mppt: {"maxCurrent": <A>, "model": "<e.g. 100|20 or 150|45>"}',
-    '- multiplus / quattro / inverter / phoenix-inverter: {"powerRating": <W>, "acOutputVoltage": "120"|"230"|"split-120-240"}',
+    '- multiplus / quattro / inverter / phoenix-inverter: {"voltage": <DC model voltage>, "powerRating": <VA, not continuous watts>, "acOutputVoltage": "120"|"230"|"split-120-240"}',
     '- fuse: {"fuseType": "<family>", "fuseRating": <A within that family\'s range>}',
     '- dc-breaker: {"amps": <5-300>}   ac-breaker: {"amps": <5-100>, "poles": 1|2}',
     '- shore-power: {"voltage": 120|230|240, "maxAmps": 15|30|50}',

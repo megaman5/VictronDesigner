@@ -6,7 +6,7 @@ import type { WireCalculation } from './schema';
 import { analyzePVCircuits, panelOperatingValue } from './pv-analysis';
 import { solveResistorNetwork, type Resistor } from './dc-network';
 
-export const ELECTRICAL_ENGINE_VERSION = '1.8.1';
+export const ELECTRICAL_ENGINE_VERSION = '1.8.2';
 export interface AnalysisComponent { id: string; type: string; name?: string; properties?: Record<string, any> }
 export interface AnalysisWire {
   id: string; fromComponentId: string; toComponentId: string;
@@ -44,7 +44,7 @@ const CERBO_TYPICAL_WATTS = 3; // Cerbo GX datasheet, without display/accessorie
 const negligibleDraw = new Set(['battery-balancer']);
 const chargerTypes = ['mppt', 'blue-smart-charger', 'orion-dc-dc', 'alternator'];
 /** DC-DC input and output nominal voltages: "48/12" in the model name, else declared. */
-const converterRatio = (c: AnalysisComponent): { inV: number; outV: number } | undefined => {
+export const converterRatio = (c: AnalysisComponent): { inV: number; outV: number } | undefined => {
   // "12/24", "12/24V", "24V/12V", "12/12-30"
   const m = String(c.properties?.model ?? c.name ?? '').match(/\b(12|24|48)\s*V?\s*\/\s*(12|24|48)(?!\d)/i);
   if (m) return { inV: Number(m[1]), outV: Number(m[2]) };
@@ -563,7 +563,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
         return unresolved(`Inverter-fed charger "${load.name || load.id}" needs AC input power or power factor to calculate inverter DC demand.`, true);
       } else if (!acPass.has(load.type) && id !== c.id) return unresolved('Unsupported device or multiple sources on inverter AC output.', true);
     }
-    if (!count) return unresolved('No connected AC load demand found.');
+    if (!count) return unresolved(input.components.some(c => c.type === 'ac-load') ? 'No connected AC load demand found.' : 'Declare the intended AC load watts or amps; no AC load components are present. An AC distribution panel is not a load.');
     return known(watts / efficiency / dcV, dcV, 'unique connected AC loads / efficiency / DC voltage', [`Inverter efficiency ${(efficiency * 100).toFixed(1)}%; connected steady-state loads only.`]);
   };
   const demand = (c: AnalysisComponent, dcV = input.systemVoltage): ElectricalValue => {
