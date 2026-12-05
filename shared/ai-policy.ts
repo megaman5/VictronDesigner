@@ -1,8 +1,9 @@
 import { checkDesignRequirements, type DesignRequirements } from './design-requirements';
+import { panelOperatingValue } from './pv-analysis';
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts, converterRatio } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-12-04.1';
+export const AI_POLICY_VERSION = '2026-12-05.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -42,6 +43,11 @@ export function wirePreflight(components: any[], requirements?: DesignRequiremen
   const positive = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value > 0;
   for (const component of components) {
     const p = component.properties ?? {};
+    if (component.type === 'solar-panel') {
+      const value = panelOperatingValue(component);
+      if (value.status !== 'known') blockers.push({ kind: 'missing-specification', componentIds: [component.id], field: value.reason?.includes('Isc') ? 'isc' : value.reason?.includes('Voc') ? 'voc' : 'watts', message: `${component.name ?? component.id}: ${value.reason} Check the panel datasheet and update Properties before AI Wire; wiring cannot change fixed ratings.` });
+    }
+    if (component.type === 'blue-smart-charger' && !positive(p.acInputAmps)) blockers.push({ kind: 'missing-specification', componentIds: [component.id], field: 'acInputAmps', message: `Set the rated AC input current for ${component.name ?? component.id} in Properties → Charger Specifications before AI Wire. Use the charger nameplate or datasheet; its DC output amps are not its AC input amps.` });
     let field: string | undefined;
     if (['dc-load', 'ac-load'].includes(component.type) && !positive(p.watts ?? p.power) && !positive(p.amps)) field = 'watts';
     if (component.type === 'mppt' && !positive(p.maxCurrent)) field = 'maxCurrent';

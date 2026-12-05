@@ -191,6 +191,9 @@ export function requiredPropertiesFragment(): string {
     // worse). Found via a design where an Orion-Tr charger with no amps set
     // left its own output wire un-sized.
     '- orion-dc-dc / blue-smart-charger / alternator: {"amps": <A, e.g. 12-50>}',
+    '- blue-smart-charger: also declare properties.acInputAmps from the nameplate/datasheet; amps is the DC output current, not the AC input current.',
+    '- lynx-distributor / lynx-class-t-power-in / lynx-shunt: declare properties.fuseRating in amps, not just the component name: the fuse selected for a new design, or the verified installed rating already on the canvas. A fuse holder does not include a fuse. If branch fuses differ, list their selected or installed ratings in recommendations for manual coordination review; a shared rating does not verify them.',
+    '- Solar panel Isc and Voc, when provided, must come from the datasheet and be at least Imp and Vmp respectively. Do not invent manufacturer ratings; missing verified values must remain explicit review items.',
     '- cyrix-ct / argofet: {"amps": <A, the combiner\'s own rated capacity, e.g. 100-160>}',
     "",
     "WIRE GAUGE FORMAT: \"10 AWG\" with a space. ❌ WRONG: \"10AWG\".",
