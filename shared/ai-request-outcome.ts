@@ -6,13 +6,16 @@ export interface AIRequestRecord {
     stopReason?: string;
     abortCause?: string;
     runStatus?: unknown;
+    _debug?: { aiRouting?: unknown };
   } | null;
 }
 export type AIRequestOutcome = 'checked-draft' | 'needs-review' | 'blocked' | 'cancelled' | 'failed';
 export function aiRequestOutcome(log: AIRequestRecord): AIRequestOutcome {
   const response = log.response;
   if (response?.stopReason === 'preflight-blocked') return 'blocked';
-  if (['client-disconnected', 'client-cancelled'].includes(response?.abortCause ?? response?.stopReason ?? '')) return 'cancelled';
+  const routing = response?._debug?.aiRouting as { abortCause?: string } | undefined;
+  const abortCause = response?.abortCause ?? routing?.abortCause;
+  if (['client-disconnected', 'client-cancelled'].includes(abortCause ?? response?.stopReason ?? '')) return 'cancelled';
   if (log.errorMessage || response?.abortCause) return 'failed';
   const status = response?.runStatus as { requestCompleted?: boolean; outcome?: string; electricalCheck?: string; requirementsCheck?: string } | undefined;
   if (status?.requestCompleted === false) return 'failed';

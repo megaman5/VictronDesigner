@@ -79,6 +79,7 @@ it('suppresses review draft emails while retaining failure alerts', async () => 
     const {notifyAIFailure}=await import('../../server/ai/failure-alerts');
     await notifyAIFailure({action:'wire-components',success:false,response:{stopReason:'unsupported-calculations',runStatus:{requestCompleted:true,outcome:'needs-review'}}});
     await notifyAIFailure({action:'wire-components',success:false,response:{stopReason:'repeated-candidate',runStatus:{requestCompleted:true,outcome:'needs-review'}}});
+    await notifyAIFailure({action:'iterate-design',success:false,errorMessage:'AI returned invalid or incomplete JSON.',response:{_debug:{aiRouting:{abortCause:'client-disconnected'}}}});
     expect(mail.createTransport).not.toHaveBeenCalled();
     expect(mail.sendMail).not.toHaveBeenCalled();
     await notifyAIFailure({action:'wire-components',success:false,response:{stopReason:'preflight-blocked'}});

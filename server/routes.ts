@@ -1469,6 +1469,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           durationMs: Date.now() - startTime,
           iterations: attemptedIterations,
           errorMessage: iterationHistory.at(-1)?.error || "All iterations failed - no valid design generated. Check iteration history for details.",
+          response: { abortCause: requirementContext.abortCause?.() ?? aiSession?.metadata.aiRouting.abortCause, stopReason: requirementContext.abortCause?.() ?? aiSession?.metadata.aiRouting.abortCause ?? correctionStopReason ?? "request-failed" },
           ...aiSession?.metadata,
           model: aiModel,
           systemMessage: fullSystemMessage,
