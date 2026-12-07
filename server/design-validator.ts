@@ -86,7 +86,6 @@ export class DesignValidator {
     // Run all validation checks
     this.validateElectricalRules();
     this.validateWireSizing();
-    this.validateLayout();
     this.validateTerminalConnections();
     this.validateAIQuality();
     this.validatePowerCapacity();
@@ -2761,54 +2760,6 @@ export class DesignValidator {
     return this.suggestWireGauge(current);
   }
 
-  /**
-   * Validate layout quality (spacing, overlap)
-   */
-  private validateLayout(): void {
-    // Check for overlapping components
-    for (let i = 0; i < this.components.length; i++) {
-      for (let j = i + 1; j < this.components.length; j++) {
-        const comp1 = this.components[i];
-        const comp2 = this.components[j];
-
-        if (this.componentsOverlap(comp1, comp2)) {
-          this.issues.push({
-            severity: "error",
-            category: "layout",
-            message: `Components "${comp1.name}" and "${comp2.name}" overlap`,
-            componentIds: [comp1.id, comp2.id],
-            suggestion: "Move components apart by at least 50px",
-          });
-        } else if (this.componentsTooClose(comp1, comp2)) {
-          this.issues.push({
-            severity: "warning",
-            category: "layout",
-            message: `Components "${comp1.name}" and "${comp2.name}" are very close`,
-            componentIds: [comp1.id, comp2.id],
-            suggestion: "Increase spacing for better readability",
-          });
-        }
-      }
-    }
-
-    // Edge margin only - not a hard canvas size. The canvas has no real
-    // bound (SchematicCanvas pans/zooms freely), so there is nothing to warn
-    // about on the far side; only the near side (x/y close to 0) matters,
-    // since the PNG renderer's content-bounds margin clamps to 0 and a
-    // component sitting right at the origin loses that margin on export.
-    this.components.forEach(comp => {
-      if (comp.x < 50 || comp.y < 50) {
-        this.issues.push({
-          severity: "warning",
-          category: "layout",
-          message: `Component "${comp.name}" too close to canvas edge`,
-          componentIds: [comp.id],
-          suggestion: "Move component at least 50px from edges",
-        });
-      }
-    });
-  }
-
   private componentsOverlap(comp1: SchematicComponent, comp2: SchematicComponent): boolean {
     const dims1 = getComponentDimensions(comp1.type, comp1.properties);
     const dims2 = getComponentDimensions(comp2.type, comp2.properties);
@@ -2833,35 +2784,7 @@ export class DesignValidator {
              rect1.top >= rect2.bottom);
   }
 
-  private componentsTooClose(comp1: SchematicComponent, comp2: SchematicComponent): boolean {
-    // Allow certain component pairs to be close without warning (they're naturally close)
-    const allowedClosePairs = [
-      // Battery and fuse are typically right next to each other
-      { type1: "battery", type2: "fuse" },
-      { type1: "fuse", type2: "battery" },
-      // Battery and SmartShunt are typically right next to each other
-      { type1: "battery", type2: "smartshunt" },
-      { type1: "smartshunt", type2: "battery" },
-    ];
-    
-    const isAllowedPair = allowedClosePairs.some(
-      pair => (comp1.type === pair.type1 && comp2.type === pair.type2) ||
-              (comp1.type === pair.type2 && comp2.type === pair.type1)
-    );
-    
-    if (isAllowedPair || (comp1.type.startsWith("lynx-") && comp2.type.startsWith("lynx-"))) {
-      return false; // Don't warn about these pairs being close
-    }
-    
-    const distance = Math.sqrt(
-      Math.pow(comp2.x - comp1.x, 2) + Math.pow(comp2.y - comp1.y, 2)
-    );
-    return distance < 150 && !this.componentsOverlap(comp1, comp2);
-  }
 
-  /**
-   * Validate terminal connections
-   */
   private validateTerminalConnections(): void {
     this.wires.forEach(wire => {
       const fromComp = this.components.find(c => c.id === wire.fromComponentId);
@@ -3368,7 +3291,7 @@ export class DesignValidator {
   /**
    * Calculate overall quality score (0-100)
    */
-  private calculateQualityScore(metrics: DesignMetrics): number {
+  private calculateQualityScore(_metrics: DesignMetrics): number {
     let score = 100;
 
     // Deduct points for issues
@@ -3378,16 +3301,14 @@ export class DesignValidator {
       if (issue.severity === "info") score -= 1;
     });
 
-    // Deduct for layout metrics (not already counted in issues)
-    score -= metrics.overlappingComponents * 15;
+    // Drawing placement is not an electrical quality criterion.
     
     // Note: Don't double-count wireGaugeIssues and electricalRuleViolations
     // since they're already deducted in the issues loop above.
     // Only deduct for terminal issues if they're in metrics but not issues.
     // Actually, invalidTerminalConnections is also from issues, so skip it too.
     
-    // Bonus for good layout efficiency
-    score += (metrics.layoutEfficiency - 50) * 0.3;
+
 
     // Every consumer treats this as a whole-number 0-100 score (thresholds in
     // benchmark cases, the integer DB columns it's stored in) - round once

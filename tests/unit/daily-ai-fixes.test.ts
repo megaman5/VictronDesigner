@@ -83,11 +83,11 @@ describe('daily health-check regressions', () => {
     expect(review.score).toBeLessThan(100);
     expect(candidateSucceeded({runStatus:{outcome:'checked-draft'}},'run-deadline')).toBe(false);
   });
-  it('does not log a geometrically invalid draft as successful', () => {
+  it('does not let drawing overlap block otherwise checked electrical results', () => {
     const context=createRequirementContext({prompt:'battery',systemVoltage:24});
     const candidate=annotateCandidate({components:[c('b','battery',{voltage:24})],wires:[],validation:{score:100,issues:[{severity:'error',category:'layout',message:'Overlapping components'}]}},context);
-    expect(candidate.runStatus).toMatchObject({layoutCheck:'failed',outcome:'needs-review'});
-    expect(candidateSucceeded(candidate)).toBe(false);
+    expect(candidate.runStatus).toMatchObject({layoutCheck:'passed',outcome:'checked-draft'});
+    expect(candidateSucceeded(candidate)).toBe(true);
   });
   it('marks layout-only drafts as electrically unchecked and removes generated wiring', () => {
     const context=createRequirementContext({prompt:'Layout-only battery without wiring',systemVoltage:24});

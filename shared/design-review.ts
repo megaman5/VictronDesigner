@@ -18,6 +18,7 @@ export function reviewFingerprint(input: { components: AnalysisComponent[]; wire
 export function buildDesignReview(input: {components: AnalysisComponent[]; wires: AnalysisWire[]; systemVoltage: number; options?: AnalysisOptions; requirements?: unknown}, legacy: Pick<ValidationResult, "valid" | "score" | "issues"> & {metrics?: {avgComponentSpacing?: number; layoutEfficiency?: number}}): DesignReviewResult {
   const analysis = analyzeElectricalDesign(input, input.options);
   const issues: ValidationIssue[] = legacy.issues.flatMap(issue => {
+    if (issue.category === 'layout') return [];
     if (issue.category !== 'wire-sizing') return [issue];
     if (/cannot determine current/i.test(issue.message)) return [];
     // Keep protection, missing gauges, grounding and parallel-conductor constraints.
@@ -35,6 +36,7 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
     if (parsed.success) {
       requirementCheck = checkDesignRequirements(parsed.data, input.components as any[], input.wires as any[], input.systemVoltage);
       for (const issue of requirementCheck.issues) add(issue.ruleId, issue);
+      for (const message of parsed.data.manualChecks ?? []) add('requirement.manual-review', {severity:'warning',category:'unresolved',message});
     } else add('requirement.invalid', {severity:'warning', category:'unresolved', message:'The saved requirements checklist could not be checked.'});
   }
   for (const value of Object.values(analysis.wires)) {
@@ -66,7 +68,9 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
   });
   const errors = enriched.filter(i => i.severity === 'error').length;
   const unresolvedCount = enriched.filter(i => i.category === 'unresolved').length;
-  const score = Math.min(legacy.score, Math.max(0, 100 - errors * 15 - unresolvedCount * 5));
+  const warnings = enriched.filter(i => i.severity === 'warning' && i.category !== 'unresolved').length;
+  const information = enriched.filter(i => i.severity === 'info').length;
+  const score = Math.max(0, 100 - errors * 15 - unresolvedCount * 5 - warnings * 3 - information);
   return {score, layoutMetrics: legacy.metrics, valid: !enriched.some(i => i.severity === 'error'), issues: enriched, analysis, requirementCheck, checkedFingerprint: reviewFingerprint(input)};
 }
 export function reviewHeadline(result: ValidationResult | null, status: ReviewStatus): string {

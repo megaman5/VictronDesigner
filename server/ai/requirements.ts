@@ -18,6 +18,13 @@ export function createRequirementContext(body: any) {
   const parsed = designRequirementsSchema.safeParse(body.requirements || extractDesignRequirements(String(body.prompt || ''), systemVoltage));
   if (!parsed.success) throw Object.assign(new Error(`Invalid design requirements: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`), { status: 400 });
   const requirements = parsed.data;
+  const extracted = extractDesignRequirements(prompt, systemVoltage);
+  for (const required of extracted.equipment.filter(e => e.type === 'custom')) {
+    const present=requirements.equipment.find(e => e.type === required.type && e.name?.toLowerCase() === required.name?.toLowerCase());
+    if (present) present.quantity=Math.max(present.quantity,required.quantity);
+    else requirements.equipment.push({...required,id:`prompt-${required.id}`});
+  }
+  requirements.manualChecks = Array.from(new Set([...(requirements.manualChecks ?? []), ...(extracted.manualChecks ?? [])]));
   // Project voltage is authoritative after a manual change; prompt changes also
   // update the saved checklist rather than trapping the project behind a 422.
   requirements.dcVoltage = systemVoltage;
@@ -51,7 +58,7 @@ export function annotateCandidate(candidate: any, context: ReturnType<typeof cre
   candidate.requirements = context.requirements;
   candidate.inputHash = context.inputHash;
   candidate.requirementCheck = checkDesignRequirements(context.requirements, candidate.components || [], candidate.wires || [], context.inputSnapshot.systemVoltage);
-  if (candidate.validation) candidate.review = buildDesignReview({ components: candidate.components || [], wires: candidate.wires || [], systemVoltage: context.inputSnapshot.systemVoltage }, candidate.validation);
+  if (candidate.validation) candidate.review = buildDesignReview({ components: candidate.components || [], wires: candidate.wires || [], systemVoltage: context.inputSnapshot.systemVoltage, requirements: context.requirements }, candidate.validation);
   if (context.requirements.mode === 'layout' && candidate.review) {
     candidate.review.issues = candidate.review.issues.filter((issue: any) => issue.category === 'layout' || issue.category === 'requirements');
     candidate.review.valid = !candidate.review.issues.some((issue: any) => issue.severity === 'error');
@@ -66,8 +73,8 @@ export function annotateCandidate(candidate: any, context: ReturnType<typeof cre
     }
   }
   const issues = candidate.review?.issues ?? [];
-  const errors = issues.filter((issue: any) => issue.severity === 'error' && issue.category !== 'layout');
-  const unresolved = issues.filter((issue: any) => issue.category === 'unresolved');
+  const errors = issues.filter((issue: any) => issue.severity === 'error' && issue.category !== 'layout' && issue.category !== 'requirements');
+  const unresolved = issues.filter((issue: any) => issue.category === 'unresolved' && issue.ruleId !== 'requirement.manual-review');
   candidate.runStatus = { requestCompleted: true, usableCandidate: Boolean(candidate.components?.length), electricalCheck: context.requirements.mode === 'layout' ? 'not-checked' : errors.length ? 'failed' : unresolved.length ? 'incomplete' : candidate.review ? 'passed' : 'not-checked', requirementsCheck: candidate.requirementCheck.status, electricalErrorCount: errors.length, unresolvedCount: unresolved.length, checkedRequirementCount: candidate.requirementCheck.checkedCount, policyVersion: AI_POLICY_VERSION, analysisVersion: ELECTRICAL_ENGINE_VERSION };
   candidate.runStatus.layoutCheck = issues.some((issue:any) => issue.category === 'layout' && issue.severity === 'error') ? 'failed' : 'passed';
   const abortCause = context.abortCause?.();
@@ -83,7 +90,7 @@ export function prefersRequirementCandidate(candidate: RequirementCheck, best: R
   return candidate.issues.length < best.issues.length;
 }
 export function requirementFeedback(context: ReturnType<typeof createRequirementContext>, best?: any) {
-  return `\n\nREVIEWED REQUIREMENTS:\n${JSON.stringify(context.requirements)}\nUNMET REQUIREMENTS:\n${best?.requirementCheck?.issues.map((issue: any) => issue.message).join('\n') || 'None detected; preserve all requested equipment and circuits.'}\nPreserve unaffected component IDs, properties, names, and positions. Repair only equipment and connections affected by the listed issues. Never reduce requested load watts, peak current, battery capacity or change voltage ratings to improve a score. Correct generated properties that contradict the explicit requested model; preserve supplied hardware ratings. Honor exactProperties model ratings: powerRating is apparent power in VA, not continuous watts; a 3000VA model must remain powerRating:3000. Wall mounts are accessories, not extra powered displays. Do not invent installed fuse ratings; leave unknown ratings for manual review. Do not claim manufacturer approval or installation certification. Sensor, data and remote control requests require explicit compatible terminals and connections; a name or property is not a circuit.`;
+  return `\n\nREVIEWED REQUIREMENTS:\n${JSON.stringify(context.requirements)}\nUNMET REQUIREMENTS:\n${best?.requirementCheck?.issues.map((issue: any) => issue.message).join('\n') || 'None detected; preserve all requested equipment and circuits.'}\nPreserve unaffected component IDs, properties, names, and positions. Repair only equipment and connections affected by the listed issues. Never reduce requested load watts, peak current, battery capacity or change voltage ratings to improve a score. Correct generated properties that contradict the explicit requested model; preserve supplied hardware ratings. Honor exactProperties model ratings: powerRating is apparent power in VA, not continuous watts; a 3000VA model must remain powerRating:3000. Wall mounts are accessories, not extra powered displays. Isolation transformers and RCBOs are manual-equipment requirements: do not invent generic custom placeholders or their terminals. Preserve supplied custom hardware and list missing devices for manual configuration. Do not invent installed fuse ratings; leave unknown ratings for manual review. Do not claim manufacturer approval or installation certification. Sensor, data and remote control requests require explicit compatible terminals and connections; a name or property is not a circuit.`;
 }
 export function repairFeedback(candidate: any) {
   const issues = (candidate?.review?.issues ?? candidate?.validation?.issues ?? []).filter(isRepairableAIIssue);

@@ -1,7 +1,7 @@
 import { isLynxBusbarLink } from '@shared/lynx-connections';
 import { buildSchematicRoutes, schematicRoutingParts, type RoutePreview } from '@/lib/schematic-routing';
 import { useState, useRef, useMemo, useEffect } from "react";
-import { Grid3X3, ZoomIn, ZoomOut, Spline, Sliders, Eraser } from "lucide-react";
+import { Grid3X3, ZoomIn, ZoomOut, Spline, Sliders, Eraser, Scan } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { SchematicComponent } from "./SchematicComponent";
@@ -143,6 +143,17 @@ export function SchematicCanvas({
   } | null>(null);
 
   const canvasRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({width:0,height:0});
+  useEffect(() => {
+    const canvas=canvasRef.current;
+    if (!canvas) return;
+    const measure=()=>setViewport({width:canvas.clientWidth,height:canvas.clientHeight});
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer=new ResizeObserver(measure);
+    observer.observe(canvas);
+    return ()=>observer.disconnect();
+  }, []);
 
   // Convert a mouse event into canvas coordinates (accounting for scroll + zoom).
   const getCanvasPoint = (e: { clientX: number; clientY: number }): { x: number; y: number } => {
@@ -184,8 +195,20 @@ export function SchematicCanvas({
       if (compBottom > maxY) maxY = compBottom;
     });
 
-    return { maxX, maxY };
+    return { maxX, maxY, minX:components.length ? Math.min(...components.map(c=>c.x)) : 0, minY:components.length ? Math.min(...components.map(c=>c.y)) : 0 };
   }, [components]);
+
+  const logicalWidth=Math.max(canvasBounds.maxX,viewport.width/(zoom/100),100);
+  const logicalHeight=Math.max(canvasBounds.maxY,viewport.height/(zoom/100),100);
+  const fitDiagram = () => {
+    const canvas=canvasRef.current;
+    if (!canvas || !components.length) return;
+    const nextZoom=Math.max(1,Math.min(200,Math.floor(100*Math.min(
+      canvas.clientWidth/(canvasBounds.maxX-Math.max(0,canvasBounds.minX-40)),
+      canvas.clientHeight/(canvasBounds.maxY-Math.max(0,canvasBounds.minY-40))))));
+    setZoom(nextZoom);
+    requestAnimationFrame(()=>canvas.scrollTo({left:Math.max(0,canvasBounds.minX-40)*nextZoom/100,top:Math.max(0,canvasBounds.minY-40)*nextZoom/100}));
+  };
 
   // Calculate terminal usage for distributing wires
   // Auto-arrange bus bar connections to minimize wire crossings. Bus bars are a
@@ -974,7 +997,7 @@ export function SchematicCanvas({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setZoom(Math.max(25, zoom - 25))}
+            onClick={() => setZoom(Math.max(Math.min(25, zoom), zoom - 25))}
             disabled={zoom <= 25}
             data-testid="button-zoom-out"
           >
@@ -993,6 +1016,11 @@ export function SchematicCanvas({
             <ZoomIn className="h-4 w-4" />
           </Button>
         </div>
+
+        <Button variant="outline" size="sm" onClick={fitDiagram} disabled={!components.length}
+          title="Fit diagram to view" data-testid="button-fit-canvas">
+          <Scan className="h-4 w-4 mr-1" /> Fit
+        </Button>
 
         {onComponentsChange && components.some(c => c.x < 0 || c.y < 0) && (
           <Button variant="outline" size="sm" data-testid="button-recover-components"
@@ -1166,16 +1194,17 @@ export function SchematicCanvas({
         {/* Inner div to handle scrolling - size based on content */}
         <div 
           style={{ 
-            width: canvasBounds.maxX > 0 ? Math.max(canvasBounds.maxX, 100) : '100%',
-            height: canvasBounds.maxY > 0 ? Math.max(canvasBounds.maxY, 100) : '100%',
+            width: logicalWidth * zoom / 100,
+            height: logicalHeight * zoom / 100,
             minWidth: '100%',
             minHeight: '100%',
-            position: 'relative'
+            position: 'relative',
+            overflow: 'hidden'
           }}
         >
           <svg
-            width="100%"
-            height="100%"
+            width={logicalWidth}
+            height={logicalHeight}
             style={{ 
               position: 'absolute',
               top: 0,
@@ -1769,7 +1798,7 @@ export function SchematicCanvas({
           })()}
         </svg>
 
-        <div className="absolute inset-0 p-4 pointer-events-none" style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'top left' }}>
+        <div className="absolute top-0 left-0 p-4 pointer-events-none" style={{ width:logicalWidth, height:logicalHeight, transform: `scale(${zoom / 100})`, transformOrigin: 'top left' }}>
           {components.map((component) => {
             // Determine which terminals to highlight
             const highlightedTerminals: string[] = [];
@@ -1829,8 +1858,8 @@ export function SchematicCanvas({
         {/* Wire drag handles overlay - rendered on top of everything */}
         <svg
           className="absolute inset-0 pointer-events-none"
-          width="100%"
-          height="100%"
+          width={logicalWidth}
+          height={logicalHeight}
           style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'top left' }}
         >
           {wires.map((wire) => {

@@ -1,9 +1,9 @@
-import { checkDesignRequirements, type DesignRequirements } from './design-requirements';
+import { checkDesignRequirements, isManualEquipmentRequirement, type DesignRequirements } from './design-requirements';
 import { panelOperatingValue } from './pv-analysis';
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts, converterRatio } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-12-05.1';
+export const AI_POLICY_VERSION = '2026-12-07.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -84,7 +84,6 @@ export function candidateRank(candidate: any) {
   return [candidate.requirementCheck?.issues?.length ?? 0,
     issues.filter((i: any) => i.severity === 'error' && i.category !== 'layout').length,
     issues.filter((i: any) => i.category === 'unresolved').length,
-    issues.filter((i: any) => i.severity === 'error' && i.category === 'layout').length,
     -(candidate.review?.score ?? candidate.validation?.score ?? 0)];
 }
 export function prefersAICandidate(candidate: any, best: any) {
@@ -96,16 +95,21 @@ export function prefersAICandidate(candidate: any, best: any) {
 export function candidateDecision(candidate: any, minScore = 70) {
   const issues = candidate.review?.issues ?? candidate.validation?.issues ?? [];
   const fixedIds = new Set((candidate.requirements?.fixedEquipment ?? []).map((c: any) => c.id));
-  const blockedRating = issues.some((i: any) => i.severity === 'error' && !/connected circuit|connected custom/i.test(i.message) && (i.ruleId === 'analysis.equipment-rating' || /voltage mismatch|fuse.*(?:rating|undersized)|exceed.*(?:inverter|capacity)/i.test(i.message)) && i.componentIds?.some((id: string) => fixedIds.has(id)));
+  const blockedRating = issues.some((i: any) => i.severity === 'error' && !/connected circuit|connected custom/i.test(i.message) && (i.ruleId === 'analysis.equipment-rating' || /voltage mismatch|(?:fuse|breaker).*undersized|fuse.*rating|exceed.*(?:inverter|capacity)/i.test(i.message)) && i.componentIds?.some((id: string) => fixedIds.has(id)));
   const fixedCanvas = fixedIds.size > 0 && (candidate.components ?? []).every((c: any) => fixedIds.has(c.id));
   const fixedBlockers = fixedCanvas ? wirePreflight(candidate.components ?? [], candidate.requirements) : [];
+  // A generated shortcut around protection can be repaired without changing
+  // any fixed ratings. Give that concrete safety defect a correction pass;
+  // unrelated missing specifications still block a checked result afterwards.
+  const bypasses = issues.filter((i: any) => i.severity === 'error' && /is bypassed:/.test(i.message) && /cannot protect the wire/.test(i.message));
+  if (bypasses.length) return {stop:false,reason:'repairable-issues',continuationReasons:bypasses.map((i: any)=>i.message)};
   if (blockedRating || fixedBlockers.length) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
   const repairable = issues.filter(isRepairableAIIssue);
-  const unmet = candidate.requirementCheck?.issues?.length ?? 0;
-  if (repairable.length || unmet) return { stop: false, reason: 'repairable-issues', continuationReasons: [...repairable.map((i: any) => i.message), ...(candidate.requirementCheck?.issues ?? []).map((i: any) => i.message)] };
-  if (issues.some((i:any) => i.category === 'layout' && i.severity === 'error')) return {stop:true,reason:'layout-needs-review',continuationReasons:[]};
+  const manualIds = new Set((candidate.requirements?.equipment ?? []).filter(isManualEquipmentRequirement).map((e:any)=>e.id));
+  const unmet = (candidate.requirementCheck?.issues ?? []).filter((i:any)=>!manualIds.has(i.ruleId));
+  if (repairable.length || unmet.length) return { stop: false, reason: 'repairable-issues', continuationReasons: [...repairable.map((i: any) => i.message), ...unmet.map((i: any) => i.message)] };
   const unresolved = issues.filter((i: any) => i.category === 'unresolved');
-  if (unresolved.length || issues.some((i: any) => i.severity === 'error')) return { stop: true, reason: 'unsupported-calculations', continuationReasons: [] };
+  if (unresolved.length || issues.some((i: any) => i.severity === 'error' && i.category !== 'layout')) return { stop: true, reason: 'unsupported-calculations', continuationReasons: [] };
   // Layout and prose requirements do not justify repeated electrical regeneration.
   return { stop: true, reason: candidate.requirementCheck?.complete && (candidate.review?.score ?? candidate.validation?.score ?? 0) >= minScore ? 'quality-threshold' : 'supported-checks-complete', continuationReasons: [] };
 }

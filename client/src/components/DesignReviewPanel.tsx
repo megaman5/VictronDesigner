@@ -43,7 +43,7 @@ export function DesignReviewPanel({components, wires, systemVoltage, validationR
     </Card>
     {current && validationResult && <Card><CardHeader><CardTitle>Issues and unresolved calculations</CardTitle><CardDescription>Select an issue to locate the affected equipment or wire.</CardDescription></CardHeader><CardContent className="space-y-3">
       <div className="flex gap-2 flex-wrap">
-        <select aria-label="Filter review issues" className="rounded border bg-background p-2 text-sm" value={filter} onChange={e => setFilter(e.target.value)}>{[['all','All issues'],['error','Errors'],['warning','Warnings'],['electrical','Electrical and connections'],['unresolved','Unresolved calculations'],['layout','Layout']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
+        <select aria-label="Filter review issues" className="rounded border bg-background p-2 text-sm" value={filter} onChange={e => setFilter(e.target.value)}>{[['all','All issues'],['error','Errors'],['warning','Warnings'],['electrical','Electrical and connections'],['unresolved','Unresolved calculations']].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select>
         <input aria-label="Filter by component or wire ID" className="rounded border bg-background p-2 text-sm" placeholder="Component or wire ID" value={objectFilter} onChange={e => setObjectFilter(e.target.value)}/>
       </div>
       <div className="space-y-2 max-h-[400px] overflow-y-auto">
@@ -64,7 +64,7 @@ export function DesignReviewPanel({components, wires, systemVoltage, validationR
       </div>
     </CardContent></Card>}
     {current && analysis && <Card><CardHeader><CardTitle>Calculation assumptions and limits</CardTitle></CardHeader><CardContent className="space-y-2 text-sm">{assumptions.map(a => <p key={a}>{a}</p>)}<p className="text-muted-foreground">Analysis version {analysis.engineVersion}. Unknown and unsupported currents are not verified sizing results.</p></CardContent></Card>}
-    {validationResult && <details className="text-sm border rounded p-3"><summary>Layout and legacy quality metrics</summary><p className="mt-2">Legacy combined score: {validationResult.score}/100. This score includes layout and does not establish electrical readiness.</p><p>Average spacing: {(validationResult as DesignReviewResult).layoutMetrics?.avgComponentSpacing?.toFixed(0) ?? 'Unresolved'} px · Layout efficiency: {(validationResult as DesignReviewResult).layoutMetrics?.layoutEfficiency?.toFixed(0) ?? 'Unresolved'}%</p></details>}
+    {validationResult && <details className="text-sm border rounded p-3"><summary>Drawing metrics</summary><p className="mt-2">Placement does not affect the electrical review score. These drawing measurements are informational.</p><p>Average spacing: {(validationResult as DesignReviewResult).layoutMetrics?.avgComponentSpacing?.toFixed(0) ?? 'Unresolved'} px · Layout efficiency: {(validationResult as DesignReviewResult).layoutMetrics?.layoutEfficiency?.toFixed(0) ?? 'Unresolved'}%</p></details>}
     <Dialog open={!!fix} onOpenChange={open => { if (!open) setFix(null); }}>
       <DialogContent><DialogHeader><DialogTitle>Review wire gauge change</DialogTitle><DialogDescription>This changes one conductor using the current supported calculation. Connections and physical length stay the same.</DialogDescription></DialogHeader>
         <p>{fix?.wireId}: {fix?.previous} → {fix?.gauge}</p>
