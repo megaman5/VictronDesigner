@@ -70,6 +70,15 @@ describe("Requirement-aware AI endpoints", () => {
     expect(await response.json()).toMatchObject({field:'systemVoltage',error:expect.stringMatching(/48V.*12V.*settings/)});
     expect(mocks.create).not.toHaveBeenCalled();
   });
+  it('returns manual missing-hardware findings without repeated placeholder generation', async () => {
+    const response=await fetch(`${baseUrl}/api/ai-generate-system-iterative`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:'Add an isolation transformer and 2 RCBOs',systemVoltage:12,maxIterations:6})});
+    const result=await response.json();
+    expect(response.status).toBe(200);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(result.runStatus.outcome).toBe('needs-review');
+    expect(result.requirementCheck.issues.map((i:any)=>i.message).join(' ')).toMatch(/Requires 2 RCBO/);
+    expect(JSON.stringify(mocks.create.mock.calls[0][0].messages)).toContain('do not invent generic custom placeholders');
+  });
   it('returns incomplete requirements despite a perfect quality score', async () => {
     const response = await fetch(`${baseUrl}/api/ai-generate-system`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: '2 batteries and a solar panel' }) });
     const result = await response.json();
@@ -103,6 +112,27 @@ describe("Requirement-aware AI endpoints", () => {
     const result = await response.json();
     expect(response.status).toBe(200);
     expect(result.components).toEqual(components);
+  });
+  it('shows AI Wire a fresh canvas image on the initial and correction calls', async () => {
+    const components = [
+      {id:'b',type:'battery',name:'Battery',x:100,y:100,properties:{voltage:12,capacity:100}},
+      {id:'f',type:'fuse',name:'Fuse',x:400,y:100,properties:{fuseRating:30}},
+      {id:'l',type:'dc-load',name:'Load',x:700,y:100,properties:{voltage:12,watts:120}},
+    ];
+    const wires = [
+      {id:'p',fromComponentId:'b',toComponentId:'f',fromTerminal:'positive',toTerminal:'in',polarity:'positive',gauge:'10 AWG',length:3},
+      {id:'o',fromComponentId:'f',toComponentId:'l',fromTerminal:'out',toTerminal:'positive',polarity:'positive',gauge:'10 AWG',length:3},
+      {id:'n',fromComponentId:'l',toComponentId:'b',fromTerminal:'negative',toTerminal:'negative',polarity:'negative',gauge:'10 AWG',length:3},
+    ];
+    mocks.validate.mockReturnValue({score:50,issues:[{severity:'error',category:'electrical',message:'Missing connection',componentIds:['b']}]});
+    mocks.create.mockResolvedValue({choices:[{message:{content:JSON.stringify({wires})},finish_reason:'stop'}],usage:{prompt_tokens:10,completion_tokens:20}});
+    const response=await fetch(`${baseUrl}/api/ai-wire-components`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({components,wires:[],systemVoltage:12,maxIterations:2})});
+    expect(response.status).toBe(200);
+    await response.json();
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    const images=mocks.create.mock.calls.map(([body])=>body.messages[1].content.find((part:any)=>part.type==='image_url').image_url.url);
+    expect(images.every(url=>url.startsWith('data:image/png;base64,'))).toBe(true);
+    expect(images[1]).not.toBe(images[0]);
   });
   it('returns equipment blockers without paying for a model call or changing the canvas', async () => {
     const { AI_REGRESSION_CASES } = await import('../../server/ai/benchmark/regression-cases');

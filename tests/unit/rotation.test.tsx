@@ -158,7 +158,7 @@ describe('orientation reaches the resolvers', () => {
 });
 
 describe('rotation reaches consumers beyond the canvas', () => {
-  it('server-side overlap detection sees the rotated footprint', async () => {
+  it('informational overlap metrics see rotation without generating electrical warnings', async () => {
     const { DesignValidator } = await import('../../server/design-validator');
 
     // A 400x40 busbar and a component 100px below it: no overlap upright,
@@ -174,7 +174,7 @@ describe('rotation reaches consumers beyond the canvas', () => {
     const overlaps = (rotation: number) =>
       new DesignValidator([bar(rotation), below], [], 12)
         .validate()
-        .issues.some(i => i.message.toLowerCase().includes('overlap'));
+        .metrics!.overlappingComponents > 0;
 
     expect(overlaps(0)).toBe(false);
     expect(overlaps(90)).toBe(true);

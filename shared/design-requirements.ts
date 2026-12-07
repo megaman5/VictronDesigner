@@ -84,6 +84,14 @@ export function extractDesignRequirements(prompt: string, dcVoltage: number): De
       equipment.push({ id: `equipment-${equipment.length + 1}`, type, quantity: Math.max(1, Math.min(Number(match[1] || 1), 1000)), origin: 'explicit', minimumProperties: {} });
     }
   }
+  // These devices have no verified electrical model. Require separate custom
+  // hardware instead of accepting a passing reference in another part's label.
+  for (const [name, pattern] of [['isolation transformer', /\b(?:(\d+)\s+)?isolation transformers?\b/gi], ['RCBO', /\b(?:(\d+)\s+)?rcbos?\b/gi]] as const) {
+    for (const match of Array.from(prompt.matchAll(pattern))) {
+      if (excludedAt(match.index!) || replacedEquipmentAt(prompt, match.index!)) continue;
+      equipment.push({id:`manual-equipment-${equipment.length+1}`,type:'custom',name,quantity:Math.max(1,Math.min(Number(match[1] || 1),1000)),origin:'explicit',minimumProperties:{}});
+    }
+  }
   for (const match of Array.from(prompt.matchAll(/\b(\d+(?:\.\d+)?)\s*(kw|w|amps?|a)\s+(?:dc\s+)?(thruster|windlass|winch|pump|fridge|dc load)\b/gi))) {
     if (excludedAt(match.index!)) continue;
     const property = /a/i.test(match[2]) ? 'amps' : 'watts';
@@ -113,6 +121,8 @@ export function extractDesignRequirements(prompt: string, dcVoltage: number): De
     if (equipment.some(e => e.type === 'mppt')) interfaces.push({id:'interface.solar-monitoring',fromType:'mppt',fromTerminal:'ve-direct',toType:'cerbo',toTerminal:'ve-direct'});
   }
   const manualChecks = /remote (?:on.?off|switch|control)|mounting|approved|certified/i.test(prompt) ? ['Remote control, mounting and approval claims require manufacturer-specific manual review; labels alone do not verify them.'] : [];
+  if (equipment.some(e => e.type === 'custom' && e.name === 'isolation transformer')) manualChecks.push('Isolation transformer winding isolation, shore/boat earthing and neutral bonding require manufacturer-specific manual review; these calculations are not supported.');
+  if (equipment.some(e => e.type === 'custom' && e.name === 'RCBO')) manualChecks.push('RCBO residual-current operation, pole switching and protective coordination require manufacturer-specific manual review; a breaker label does not verify these functions.');
   return { version: 1, interfaces, manualChecks, mode: /\b(?:layout[ -]only|(?:no|without|exclude) (?:all |any )?wir(?:es|ing)\b(?!\s+changes?))\b/i.test(prompt) ? 'layout' : 'electrical', wireUnits: /\bmetric\b|mm[²2]/i.test(prompt) ? 'metric' : undefined, equipment, connections: [], aggregates, dcVoltage: requestedDCVoltage(prompt) ?? dcVoltage, constraints: originalPrompt.trim() ? [originalPrompt.trim()] : [], preferences: [], assumptions: [] };
 }
 
@@ -134,19 +144,30 @@ export function requestedDCVoltage(prompt: string): number | undefined {
 function typeMatches(actual: string, required: string) {
   return actual === required || (required === 'inverter' && ['multiplus', 'quattro', 'phoenix-inverter'].includes(actual));
 }
+export function isManualEquipmentRequirement(requirement: {type:string; name?:string}) {
+  return requirement.type === 'custom' && ['isolation transformer','rcbo'].includes(requirement.name?.toLowerCase() ?? '');
+}
 export function checkDesignRequirements(requirements: DesignRequirements, components: SchematicComponent[], wires: Wire[], systemVoltage: number): RequirementCheck {
   const issues: RequirementIssue[] = [];
   const add = (id: string, message: string, componentIds: string[] = []) => issues.push({ ruleId: id, severity: 'error', category: 'requirements', message, componentIds });
   if (components.some(c => c.type === 'battery') && !findBatteryBanks(components, wires).some(bank => bank.bankVoltage === requirements.dcVoltage)) add('requirement.bank-voltage', `No battery bank matches the requested ${requirements.dcVoltage}V DC domain. Preserve the requested voltage; do not relabel supplied batteries. Correct generated properties only when they contradict the requested model.`, components.filter(c => c.type === 'battery').map(c => c.id));
   if (requirements.dcVoltage !== systemVoltage) add('requirement.dc-voltage', `Requested ${requirements.dcVoltage}V DC; design uses ${systemVoltage}V DC.`);
+  const assignedManualHardware = new Map<string,string>();
   for (const requirement of requirements.equipment) {
+    const manualHardware=isManualEquipmentRequirement(requirement);
     const named = components.filter(component => typeMatches(component.type, requirement.type) && (!requirement.name || component.name.toLowerCase().includes(requirement.name.toLowerCase())));
-    const matches = named.filter(component => Object.entries(requirement.exactProperties ?? {}).every(([key, value]) => Number(component.properties?.[key]) === value) && Object.entries(requirement.minimumProperties).every(([key, value]) => {
+    const matches = named.filter(component => (!manualHardware || !assignedManualHardware.has(component.id) || assignedManualHardware.get(component.id) === requirement.name?.toLowerCase()) && Object.entries(requirement.exactProperties ?? {}).every(([key, value]) => Number(component.properties?.[key]) === value) && Object.entries(requirement.minimumProperties).every(([key, value]) => {
       const p = component.properties ?? {}, voltage = Number(p.voltage ?? systemVoltage);
       const watts = Math.max(Number(p.watts ?? p.power ?? 0), Number(p.amps ?? 0) * voltage);
       const actual = key === 'amps' ? (voltage > 0 ? watts / voltage : 0) : key === 'watts' ? watts : Number(p[key]);
       return actual >= value;
     }));
+    if (manualHardware) {
+      // Prefer a directly named device over a reference in another device's
+      // label. Each physical component can fulfill only one hardware role.
+      matches.sort((a,b)=>a.name.toLowerCase().indexOf(requirement.name!.toLowerCase())-b.name.toLowerCase().indexOf(requirement.name!.toLowerCase()));
+      for (const component of matches.slice(0,requirement.quantity)) assignedManualHardware.set(component.id,requirement.name!.toLowerCase());
+    }
     if (matches.length < requirement.quantity) add(requirement.id, `Requires ${requirement.quantity} ${requirement.name || requirement.type}; found ${matches.length} meeting the requested specifications${requirement.exactProperties ? ` (${Object.entries(requirement.exactProperties).map(([key,value])=>`${key}=${value}`).join(', ')}; powerRating is VA, not watts)` : ''}.`, named.map(component => component.id));
   }
   for (const requirement of requirements.connections) {

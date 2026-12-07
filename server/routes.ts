@@ -570,11 +570,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           },
           {
             role: "user",
-            content: wireComponentsSkill.buildUserPrompt("Create the complete wiring for these components.", {
+            content: buildIterationUserMessage(wireComponentsSkill.buildUserPrompt("Create the complete wiring for these components.", {
               systemVoltage,
               existingDesign: { components, wires: wiresToValidate },
               feedback: iterationFeedback + requirementFeedback(requirementContext, { requirementCheck: bestRequirementCheck }),
-            }),
+            }), {components, wires:wiresToValidate}, aiModel) as any,
           },
         ],
         response_format: { type: "json_object" },

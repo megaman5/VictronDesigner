@@ -193,7 +193,7 @@ describe("Production AI endpoints during a billing outage", () => {
     mocks.validate.mockReturnValue({ score: 50, issues: [{ severity: "error", category: "component", message: "Required protection is missing", suggestion: "Connect the available fuse" }] });
     await post("/api/ai-wire-components", { components: design.components, maxIterations: 2 });
     expect(mocks.create).toHaveBeenCalledTimes(2);
-    const correction = mocks.create.mock.calls[1][0].messages[1].content;
+    const correction = JSON.stringify(mocks.create.mock.calls[1][0].messages[1].content);
     expect(correction).toContain("previous-wire");
     expect(correction).toContain("Required protection is missing");
     expect(correction).toContain("Connect the available fuse");
@@ -205,7 +205,8 @@ describe("Production AI endpoints during a billing outage", () => {
     const { text } = await post("/api/ai-wire-components", { components: design.components, maxIterations: 6 });
     expect(mocks.create).toHaveBeenCalledTimes(3);
     expect(JSON.parse(text).recommendations[0]).toContain("same result");
-    expect(JSON.parse(text).qualityScore).toBe(0);
+    expect(JSON.parse(text).qualityScore).toBe(85);
+    expect(JSON.parse(text).runStatus.outcome).toBe("needs-review");
   });
 
   it("stops after two corrections that change candidates but do not improve electrical outcomes", async () => {

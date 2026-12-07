@@ -24,9 +24,7 @@ const WIRE_COLORS: Record<string, string> = {
   neutral: "#9ca3af",
 };
 
-// Not a hard limit on the design (the real canvas pans/zooms freely) - this
-// is just the clamp for content-bounds cropping below, so a very large design
-// isn't cut off in the image the model actually sees.
+// Fallback size for an empty drawing; populated designs have no hard boundary.
 const CANVAS_W = 2560;
 const CANVAS_H = 1440;
 
@@ -35,6 +33,7 @@ export interface RenderOptions {
   maxDimension?: number;
   /** Draw the 20px design grid. Off by default - it adds noise at small sizes. */
   showGrid?: boolean;
+  crop?: {minX:number; minY:number; maxX:number; maxY:number};
 }
 
 export interface RenderedSchematic {
@@ -66,10 +65,10 @@ function contentBounds(components: SchematicComponent[]) {
   }
 
   return {
-    minX: Math.max(0, minX - margin),
-    minY: Math.max(0, minY - margin),
-    maxX: Math.min(CANVAS_W, maxX + margin),
-    maxY: Math.min(CANVAS_H, maxY + margin),
+    minX: minX - margin,
+    minY: minY - margin,
+    maxX: maxX + margin,
+    maxY: maxY + margin,
   };
 }
 
@@ -79,13 +78,13 @@ export function renderSchematicPng(
   options: RenderOptions = {}
 ): RenderedSchematic {
   const maxDimension = options.maxDimension ?? 1024;
-  const b = contentBounds(components);
+  const b = options.crop ?? contentBounds(components);
   const contentW = Math.max(1, b.maxX - b.minX);
   const contentH = Math.max(1, b.maxY - b.minY);
 
   const scale = Math.min(maxDimension / contentW, maxDimension / contentH, 1.5);
-  const width = Math.round(contentW * scale);
-  const height = Math.round(contentH * scale);
+  const width = Math.max(1, Math.round(contentW * scale));
+  const height = Math.max(1, Math.round(contentH * scale));
 
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
@@ -253,12 +252,31 @@ export function buildIterationUserMessage(
     const image = renderSchematicPng(design.components as any, (design.wires ?? []) as any, {
       maxDimension: 1024,
     });
+    const details: Array<Record<string, any>> = [];
+    const bounds = contentBounds(design.components);
+    if (Math.max(bounds.maxX-bounds.minX,bounds.maxY-bounds.minY) > 3000) {
+      // Four occupied regions at most: readable details without an unbounded
+      // image/token bill. The overview always retains the complete drawing.
+      const regions = new Set<string>();
+      for (const component of design.components) {
+        const size=getComponentDimensions(component.type,component.properties);
+        const x=Math.floor((component.x+size.width/2)/1200)*1200, y=Math.floor((component.y+size.height/2)/1200)*1200;
+        const key=`${x}:${y}`;
+        if (regions.has(key)) continue;
+        regions.add(key);
+        const crop={minX:x-120,minY:y-120,maxX:x+1320,maxY:y+1320};
+        details.push({type:'text',text:`Layout detail: x=${crop.minX}…${crop.maxX}, y=${crop.minY}…${crop.maxY}. This is a crop, not the complete design.`},
+          {type:'image_url',image_url:{url:renderSchematicPng(design.components as any,(design.wires ?? []) as any,{maxDimension:1024,crop}).dataUrl}});
+        if (regions.size === 4) break;
+      }
+    }
     return [
       {
         type: "text",
-        text: `${text}\n\nThe image shows the current layout. Use it to judge spacing, overlaps and how far wires have to run.`,
+        text: `${text}\n\nThe first image shows the complete current layout. Use it to improve readable spacing and routing; placement is not an electrical safety check. Physical cable lengths must come from installation measurements, not image distances.`,
       },
       { type: "image_url", image_url: { url: image.dataUrl } },
+      ...details,
     ];
   } catch (err: any) {
     // A rendering failure must not take the whole generation down - fall back
