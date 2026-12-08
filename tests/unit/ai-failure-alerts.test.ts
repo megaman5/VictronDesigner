@@ -83,6 +83,7 @@ it('suppresses review draft emails while retaining failure alerts', async () => 
     expect(mail.createTransport).not.toHaveBeenCalled();
     expect(mail.sendMail).not.toHaveBeenCalled();
     await notifyAIFailure({action:'wire-components',success:false,response:{stopReason:'preflight-blocked'}});
+    await notifyAIFailure({action:'iterate-design',success:false,errorMessage:'Please paste the relevant design details.',response:{stopReason:'clarification-required'}});
     expect(mail.sendMail).not.toHaveBeenCalled();
     for(const stopReason of ['client-disconnected','client-cancelled']) await notifyAIFailure({action:'wire-components',success:false,response:{stopReason,runStatus:{requestCompleted:false,outcome:'needs-review'}}});
     expect(mail.sendMail).not.toHaveBeenCalled();

@@ -64,6 +64,43 @@ describe("Requirement-aware AI endpoints", () => {
 
 
 
+  it.each(['/api/ai-generate-system','/api/ai-generate-system-iterative','/api/ai-generate-system-stream','/api/ai-wire-components'])('asks for private project contents without a provider call at %s',async endpoint=>{
+    const components=[{id:'b',type:'battery',name:'Battery',x:100,y:100,properties:{voltage:12,capacity:100}}];
+    const response=await fetch(`${baseUrl}${endpoint}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:'kan je in mijn claude project kijken?',components,existingDesign:{components,wires:[]},systemVoltage:12})});
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({field:'prompt',stopReason:'clarification-required',error:expect.stringMatching(/cannot access.*paste/)});
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.log.mock.calls[0][0]).toMatchObject({iterations:0,response:{stopReason:'clarification-required'}});
+  });
+  it.each([
+    {prompt:'Read my Claude project details pasted below and add a 120W fridge. Battery: 12V 200Ah.'},
+    {prompt:'I read my ChatGPT chat and it recommended a 3000VA MultiPlus with 200Ah lithium. Design it.'},
+    {prompt:'Read the Gemini conversation summary below: 24V system, 3kVA inverter'},
+    {prompt:'Check the claude project notes I pasted: add a 100A fuse'},
+    {prompt:"Check the Claude project notes I've pasted below: 12V 200Ah battery, 120W fridge. Add a fuse."},
+    {prompt:'Read my Claude project (pasted below): 24V battery, 3kVA inverter. Design it.'},
+    {prompt:'Read the ChatGPT conversation in this screenshot',referenceImage:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='},
+  ])('uses supplied project content rather than rejecting it: $prompt',async body=>{
+    const response=await fetch(`${baseUrl}/api/ai-generate-system`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    expect(response.status).toBe(200);await response.json();
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mocks.create.mock.calls[0][0].messages)).toContain(body.prompt);
+    expect(JSON.stringify(mocks.create.mock.calls[0][0].messages)).toContain('private projects in other services are not accessible');
+  });
+  it('corrects a ground conductor before stopping for fixed missing AC demand',async()=>{
+    const components=[{id:'m',type:'multiplus',name:'MultiPlus',x:100,y:100,properties:{voltage:12,powerRating:3000}},{id:'p',type:'ac-panel',name:'AC Panel',x:500,y:100,properties:{}}];
+    const wires=['hot','neutral','ground'].map(polarity=>({id:polarity,fromComponentId:'m',fromTerminal:`ac-out-${polarity}`,toComponentId:'p',toTerminal:`main-in-${polarity}`,polarity,gauge:'4 AWG',length:3}));
+    mocks.create.mockResolvedValueOnce({choices:[{message:{content:JSON.stringify({wires:wires.map(w=>({...w,gauge:w.polarity==='ground'?'6 AWG':w.gauge}))})}}]})
+      .mockResolvedValueOnce({choices:[{message:{content:JSON.stringify({wires})}}]});
+    mocks.validate.mockImplementation((_c,ww)=>({score:100,issues:ww.some((w:any)=>w.polarity==='ground'&&w.gauge==='6 AWG')?[{severity:'error',category:'wire-sizing',wireId:'ground',componentIds:['m','p'],message:'Ground wire gauge (6 AWG) should match hot/neutral wire gauge (4 AWG) per NEC/ABYC'}]:[]}));
+    const response=await fetch(`${baseUrl}/api/ai-wire-components`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({components,wires:[],systemVoltage:12,skipPreflight:true,maxIterations:6})});
+    const result=await response.json();
+    expect(response.status).toBe(200);expect(mocks.create).toHaveBeenCalledTimes(2);
+    expect(result.components).toEqual(components);
+    expect(result.wires.find((w:any)=>w.polarity==='ground').gauge).toBe('4 AWG');
+    expect(result.runStatus.outcome).toBe('needs-review');
+    expect(result.stopReason).toBe('fixed-equipment-needs-review');
+  });
   it.each(['/api/ai-generate-system','/api/ai-generate-system-iterative','/api/ai-generate-system-stream'])('explains a kit/project voltage conflict before calling a provider at %s',async endpoint=>{
     const response=await fetch(`${baseUrl}${endpoint}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:'Add a MultiPlus-II 48V/3000VA kit',systemVoltage:12,existingDesign:{components:[{id:'b',type:'battery',properties:{voltage:12,capacity:200}}],wires:[]}})});
     expect(response.status).toBe(422);

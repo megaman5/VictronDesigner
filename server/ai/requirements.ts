@@ -8,7 +8,28 @@ import { ELECTRICAL_ENGINE_VERSION, converterRatio } from '../../shared/electric
 import { getComponentDimensions } from '../../client/src/lib/terminal-config';
 import { parseReferenceImage } from './reference-image';
 
+// Access to another product's private project is not supplied by a canvas.
+// Ask for its contents rather than treating a capability question as an edit.
+function requiresExternalProjectAccess(prompt: string) {
+  const direct = /\b(?:look\s+(?:at|in(?:to)?|inside)|access|open|inspect|view|read|check|bekijk|openen)\s+(?:(?:my|our|the|a|mijn|ons|het|een)\s+)?(?:claude|chatgpt|gemini)\s+(?:project|chat|conversation)\b/i;
+  const dutch = /\b(?:in|naar)\s+(?:mijn|ons|het|een)\s+(?:claude|chatgpt|gemini)\s+project\b[^.!?;\n]{0,40}\b(?:kijken|lezen|inzien)\b/i;
+  return prompt.split(/[.!?;\n]+/).some(clause => {
+    const match=direct.exec(clause) ?? dutch.exec(clause);
+    if (!match) return false;
+    const prefix=clause.slice(0,match.index), suffix=clause.slice(match.index+match[0].length);
+    // "I read ..." describes the user's own action; pasted details are local
+    // input. Neither asks us to access the external account.
+    if (/^\s*(?:I|we|ik|wij)\s+(?:(?:have|had|already|just|heb|hebben)\s+)*$/i.test(prefix)) return false;
+    if (/\b(?:do not|don't|never|no need to)\b[^,;]*$/i.test(prefix) || /^\s*niet\b/i.test(clause)) return false;
+    if (/^\s*(?:\(\s*)?(?:(?:details|contents?|notes|summary|text|design|export)\s+)?(?:(?:I|we)(?:['’]ve|\s+have)?\s+)?(?:pasted|copied|included|provided|shown|below|above|here)\b/i.test(suffix)) return false;
+    return true;
+  });
+}
+
 export function createRequirementContext(body: any) {
+  if (!body.referenceImage && requiresExternalProjectAccess(String(body.prompt || ''))) throw Object.assign(
+    new Error('I cannot access private Claude, ChatGPT or Gemini projects. Please paste the relevant design details or describe the change you want on this canvas. Your current design has not been changed.'),
+    {status:422,field:'prompt',stopReason:'clarification-required'});
   const systemVoltage = (body.existingDesign || Array.isArray(body.components) ? undefined : requestedDCVoltage(String(body.prompt || ''))) ?? Number(body.systemVoltage ?? 12);
   if (!Number.isFinite(systemVoltage) || systemVoltage <= 0) throw Object.assign(new Error('Set a positive DC system voltage.'), {status:400});
   const prompt = String(body.prompt || '');
@@ -90,7 +111,7 @@ export function prefersRequirementCandidate(candidate: RequirementCheck, best: R
   return candidate.issues.length < best.issues.length;
 }
 export function requirementFeedback(context: ReturnType<typeof createRequirementContext>, best?: any) {
-  return `\n\nREVIEWED REQUIREMENTS:\n${JSON.stringify(context.requirements)}\nUNMET REQUIREMENTS:\n${best?.requirementCheck?.issues.map((issue: any) => issue.message).join('\n') || 'None detected; preserve all requested equipment and circuits.'}\nPreserve unaffected component IDs, properties, names, and positions. Repair only equipment and connections affected by the listed issues. Never reduce requested load watts, peak current, battery capacity or change voltage ratings to improve a score. Correct generated properties that contradict the explicit requested model; preserve supplied hardware ratings. Honor exactProperties model ratings: powerRating is apparent power in VA, not continuous watts; a 3000VA model must remain powerRating:3000. Wall mounts are accessories, not extra powered displays. Isolation transformers and RCBOs are manual-equipment requirements: do not invent generic custom placeholders or their terminals. Preserve supplied custom hardware and list missing devices for manual configuration. Do not invent installed fuse ratings; leave unknown ratings for manual review. Do not claim manufacturer approval or installation certification. Sensor, data and remote control requests require explicit compatible terminals and connections; a name or property is not a circuit.`;
+  return `\n\nREVIEWED REQUIREMENTS:\n${JSON.stringify(context.requirements)}\nUNMET REQUIREMENTS:\n${best?.requirementCheck?.issues.map((issue: any) => issue.message).join('\n') || 'None detected; preserve all requested equipment and circuits.'}\nUse only the supplied prompt, pictures and canvas; private projects in other services are not accessible. Preserve unaffected component IDs, properties, names, and positions. Repair only equipment and connections affected by the listed issues. Never reduce requested load watts, peak current, battery capacity or change voltage ratings to improve a score. Correct generated properties that contradict the explicit requested model; preserve supplied hardware ratings. Honor exactProperties model ratings: powerRating is apparent power in VA, not continuous watts; a 3000VA model must remain powerRating:3000. Wall mounts are accessories, not extra powered displays. Isolation transformers and RCBOs are manual-equipment requirements: do not invent generic custom placeholders or their terminals. Preserve supplied custom hardware and list missing devices for manual configuration. Do not invent installed fuse ratings; leave unknown ratings for manual review. Do not claim manufacturer approval or installation certification. Sensor, data and remote control requests require explicit compatible terminals and connections; a name or property is not a circuit.`;
 }
 export function repairFeedback(candidate: any) {
   const issues = (candidate?.review?.issues ?? candidate?.validation?.issues ?? []).filter(isRepairableAIIssue);
