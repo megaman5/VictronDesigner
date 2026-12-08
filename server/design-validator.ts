@@ -11,7 +11,6 @@ import {
   FUSE_TYPES,
   getFuseType,
   smallestRatingFor,
-  suggestFuseType,
 } from "@shared/protection-devices";
 import { findBatteryBanks, isSeriesLink, type BatteryBank } from "@shared/battery-bank";
 
@@ -356,24 +355,15 @@ export class DesignValidator {
         const terminal = w.fromComponentId === battery.id ? w.toTerminal : w.fromTerminal;
         return !other || !DC_PROTECTION_TYPES.has(other.type) || (["lynx-distributor","lynx-class-t-power-in"].includes(other.type) && !isLynxFusedPort(other.type,terminal));
       })) {
-        // Point at a real part: the family and rating that suit this circuit,
-        // rather than implying every system needs a 400A Class T.
-        const mainCurrent = Math.max(
-          0,
-          ...posWires.map(w => this.calculateFuseCurrent(battery.id) || 0)
-        );
-        const suggestedType = suggestFuseType(mainCurrent, true);
-        const suggestedRating = smallestRatingFor(suggestedType, mainCurrent * 1.25);
-        const partHint = suggestedRating
-          ? ` A ${suggestedRating}A ${FUSE_TYPES[suggestedType].label} fuse suits this circuit.`
-          : "";
+        // An unresolved branch current is not a zero-amp load. Do not turn
+        // the catalogue's minimum rating into a recommendation for this bank.
 
         this.issues.push({
           severity: "error",
           category: "electrical",
           message: "Unfused battery cable! Battery positive must connect DIRECTLY to a fuse or breaker.",
           componentIds: [battery.id],
-          suggestion: `Add overcurrent protection immediately after the battery positive terminal.${partHint}`
+          suggestion: "Add overcurrent protection immediately after the battery positive terminal. Confirm the required rating and fuse type against the protected cable and equipment specifications."
         });
       }
 

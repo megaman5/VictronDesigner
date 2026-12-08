@@ -3,7 +3,7 @@ import { panelOperatingValue } from './pv-analysis';
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts, converterRatio } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-12-07.1';
+export const AI_POLICY_VERSION = '2026-12-08.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -98,11 +98,14 @@ export function candidateDecision(candidate: any, minScore = 70) {
   const blockedRating = issues.some((i: any) => i.severity === 'error' && !/connected circuit|connected custom/i.test(i.message) && (i.ruleId === 'analysis.equipment-rating' || /voltage mismatch|(?:fuse|breaker).*undersized|fuse.*rating|exceed.*(?:inverter|capacity)/i.test(i.message)) && i.componentIds?.some((id: string) => fixedIds.has(id)));
   const fixedCanvas = fixedIds.size > 0 && (candidate.components ?? []).every((c: any) => fixedIds.has(c.id));
   const fixedBlockers = fixedCanvas ? wirePreflight(candidate.components ?? [], candidate.requirements) : [];
-  // A generated shortcut around protection can be repaired without changing
-  // any fixed ratings. Give that concrete safety defect a correction pass;
-  // unrelated missing specifications still block a checked result afterwards.
-  const bypasses = issues.filter((i: any) => i.severity === 'error' && /is bypassed:/.test(i.message) && /cannot protect the wire/.test(i.message));
-  if (bypasses.length) return {stop:false,reason:'repairable-issues',continuationReasons:bypasses.map((i: any)=>i.message)};
+  // These conductor defects can be corrected independently of missing fixed
+  // equipment specifications. Keep those blockers after the wiring repair;
+  // hardware ratings and unsupported calculations are never waived.
+  const safetyRepairs = issues.filter((i: any) => i.severity === 'error' && (
+    (/is bypassed:/.test(i.message) && /cannot protect the wire/.test(i.message)) ||
+    (i.category === 'wire-sizing' && i.wireId && /^Ground wire gauge .*should match hot\/neutral wire gauge/.test(i.message))
+  ));
+  if (safetyRepairs.length) return {stop:false,reason:'repairable-issues',continuationReasons:safetyRepairs.map((i: any)=>i.message)};
   if (blockedRating || fixedBlockers.length) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
   const repairable = issues.filter(isRepairableAIIssue);
   const manualIds = new Set((candidate.requirements?.equipment ?? []).filter(isManualEquipmentRequirement).map((e:any)=>e.id));

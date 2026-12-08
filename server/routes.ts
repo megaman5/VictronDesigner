@@ -460,14 +460,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         prompt: req.body.prompt || "",
         systemVoltage: req.body.systemVoltage || 12,
         success: false,
-        iterations: attemptedIterations, iterationHistory: requestHistory, response: { attemptContext, abortCause: error.abortCause ?? aiSession?.metadata.aiRouting.abortCause, field: error.field, stopReason: error.abortCause ?? "request-failed" },
+        iterations: attemptedIterations, iterationHistory: requestHistory, response: { attemptContext, abortCause: error.abortCause ?? aiSession?.metadata.aiRouting.abortCause, field: error.field, stopReason: error.stopReason ?? error.abortCause ?? "request-failed" },
         durationMs: Date.now() - startTime,
         errorMessage: error.message,
         ...aiSession?.metadata,
         model: aiModel,
       });
       
-      res.status([400, 422, 504].includes(error.status) ? error.status : 500).json({ error: error.message, field: error.field, abortCause: error.abortCause, iterations: attemptedIterations });
+      res.status([400, 422, 504].includes(error.status) ? error.status : 500).json({ error: error.message, field: error.field, stopReason: error.stopReason, abortCause: error.abortCause, iterations: attemptedIterations });
     }
   });
 
@@ -749,14 +749,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         prompt: `Wire ${req.body.components?.length || 0} components`,
         systemVoltage: req.body.systemVoltage || 12,
         success: false,
-        iterations: attemptedIterations, iterationHistory: requestHistory, response: { attemptContext, abortCause: error.abortCause ?? aiSession?.metadata.aiRouting.abortCause, field: error.field, stopReason: error.abortCause ?? "request-failed" },
+        iterations: attemptedIterations, iterationHistory: requestHistory, response: { attemptContext, abortCause: error.abortCause ?? aiSession?.metadata.aiRouting.abortCause, field: error.field, stopReason: error.stopReason ?? error.abortCause ?? "request-failed" },
         durationMs: Date.now() - startTime,
         errorMessage: error.message,
         ...aiSession?.metadata,
         model: aiModel,
       });
       
-      res.status([400, 422, 504].includes(error.status) ? error.status : 500).json({ error: error.message, field: error.field, abortCause: error.abortCause, iterations: attemptedIterations });
+      res.status([400, 422, 504].includes(error.status) ? error.status : 500).json({ error: error.message, field: error.field, stopReason: error.stopReason, abortCause: error.abortCause, iterations: attemptedIterations });
     }
   });
 
@@ -984,11 +984,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         userId: (req.user as AuthUser)?.id, userEmail: (req.user as AuthUser)?.email,
         ip: getClientIP(req), action: "iterate-design",
         prompt: req.body.prompt || "", systemVoltage: req.body.systemVoltage || 12,
-        success: false, iterations: attemptedIterations, iterationHistory: requestHistory, response: { attemptContext, abortCause: error.abortCause ?? aiSession?.metadata.aiRouting.abortCause, field: error.field, stopReason: error.abortCause ?? "request-failed" }, durationMs: Date.now() - startTime,
+        success: false, iterations: attemptedIterations, iterationHistory: requestHistory, response: { attemptContext, abortCause: error.abortCause ?? aiSession?.metadata.aiRouting.abortCause, field: error.field, stopReason: error.stopReason ?? error.abortCause ?? "request-failed" }, durationMs: Date.now() - startTime,
         errorMessage: error.message, model: aiModel,
         ...aiSession?.metadata,
       });
-      res.status([400, 422, 504].includes(error.status) ? error.status : 500).json({ error: error.message, field: error.field, abortCause: error.abortCause, iterations: attemptedIterations });
+      res.status([400, 422, 504].includes(error.status) ? error.status : 500).json({ error: error.message, field: error.field, stopReason: error.stopReason, abortCause: error.abortCause, iterations: attemptedIterations });
     }
   });
 
@@ -1550,14 +1550,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         prompt: req.body.prompt || "",
         systemVoltage: req.body.systemVoltage || 12,
         success: false,
-        iterations: attemptedIterations, iterationHistory: requestHistory, response: { attemptContext, abortCause: error.abortCause ?? aiSession?.metadata.aiRouting.abortCause, field: error.field, stopReason: error.abortCause ?? "request-failed" },
+        iterations: attemptedIterations, iterationHistory: requestHistory, response: { attemptContext, abortCause: error.abortCause ?? aiSession?.metadata.aiRouting.abortCause, field: error.field, stopReason: error.stopReason ?? error.abortCause ?? "request-failed" },
         durationMs: Date.now() - startTime,
         errorMessage: error.message,
         ...aiSession?.metadata,
         model: aiModel,
       });
       
-      if (!res.headersSent) return res.status([400, 422, 504].includes(error.status) ? error.status : 500).json({ error: error.message, field: error.field, abortCause: error.abortCause });
+      if (!res.headersSent) return res.status([400, 422, 504].includes(error.status) ? error.status : 500).json({ error: error.message, field: error.field, stopReason: error.stopReason, abortCause: error.abortCause });
       if (res.destroyed || res.writableEnded) return;
       res.write(`event: error\n`);
       res.write(`data: ${JSON.stringify({ error: error.message, abortCause: error.abortCause, iterations: attemptedIterations })}\n\n`);

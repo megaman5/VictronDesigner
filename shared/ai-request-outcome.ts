@@ -12,7 +12,7 @@ export interface AIRequestRecord {
 export type AIRequestOutcome = 'checked-draft' | 'needs-review' | 'blocked' | 'cancelled' | 'failed';
 export function aiRequestOutcome(log: AIRequestRecord): AIRequestOutcome {
   const response = log.response;
-  if (response?.stopReason === 'preflight-blocked') return 'blocked';
+  if (response?.stopReason === 'preflight-blocked' || response?.stopReason === 'clarification-required') return 'blocked';
   const routing = response?._debug?.aiRouting as { abortCause?: string } | undefined;
   const abortCause = response?.abortCause ?? routing?.abortCause;
   if (['client-disconnected', 'client-cancelled'].includes(abortCause ?? response?.stopReason ?? '')) return 'cancelled';
@@ -29,6 +29,7 @@ export const AI_REQUEST_LABELS: Record<AIRequestOutcome, string> = {
 /** Static wording only: customer prompts and design content must not enter alerts. */
 export function aiReviewStopDescription(reason?: string): string {
   const descriptions: Record<string, string> = {
+    'clarification-required': 'Paste the external project details or describe a change to this canvas.',
     'fixed-equipment-needs-review': 'The fixed equipment needs a user change before wiring can pass review.',
     'unsupported-calculations': 'Some calculations need equipment specifications or manual review.',
     'no-progress': 'Correction attempts stopped making progress.',
