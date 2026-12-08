@@ -77,6 +77,8 @@ describe("Requirement-aware AI endpoints", () => {
     {prompt:'I read my ChatGPT chat and it recommended a 3000VA MultiPlus with 200Ah lithium. Design it.'},
     {prompt:'Read the Gemini conversation summary below: 24V system, 3kVA inverter'},
     {prompt:'Check the claude project notes I pasted: add a 100A fuse'},
+    {prompt:"Check the Claude project notes I've pasted below: 12V 200Ah battery, 120W fridge. Add a fuse."},
+    {prompt:'Read my Claude project (pasted below): 24V battery, 3kVA inverter. Design it.'},
     {prompt:'Read the ChatGPT conversation in this screenshot',referenceImage:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='},
   ])('uses supplied project content rather than rejecting it: $prompt',async body=>{
     const response=await fetch(`${baseUrl}/api/ai-generate-system`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});

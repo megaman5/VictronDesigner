@@ -21,7 +21,7 @@ function requiresExternalProjectAccess(prompt: string) {
     // input. Neither asks us to access the external account.
     if (/^\s*(?:I|we|ik|wij)\s+(?:(?:have|had|already|just|heb|hebben)\s+)*$/i.test(prefix)) return false;
     if (/\b(?:do not|don't|never|no need to)\b[^,;]*$/i.test(prefix) || /^\s*niet\b/i.test(clause)) return false;
-    if (/^\s+(?:(?:details|contents?|notes|summary|text|design|export)\s+)?(?:(?:I|we)\s+)?(?:pasted|copied|included|provided|shown|below|above|here)\b/i.test(suffix)) return false;
+    if (/^\s*(?:\(\s*)?(?:(?:details|contents?|notes|summary|text|design|export)\s+)?(?:(?:I|we)(?:['’]ve|\s+have)?\s+)?(?:pasted|copied|included|provided|shown|below|above|here)\b/i.test(suffix)) return false;
     return true;
   });
 }
