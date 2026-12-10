@@ -35,3 +35,9 @@ One round: GPT-6.1 Sol (high) CHANGES 7/10; Claude Opus 5.5 (high) CHANGES 6/10.
 - Claude F2: restoration could re-add an obsolete fuse on the edited branch. Exempted immediate branch equipment so generated protection can be replaced. Regression fails before and passes after.
 - Claude F3: manual protection gate deliberately stops retries; a model cannot establish manufacturer fault-protection coordination from operating current alone. No invented fuse ratings. Existing fallback validation correctly rejects an unresolved backup draft rather than falsely certifying it; its behavior is unchanged. Full regression suite covers the routing.
 - Claude F5: redundant requirements reparse is cheap; declined performance/style nit.
+
+## Automated PR review follow-up
+
+- Explicit replacements now exempt their source equipment from unrelated-restoration. Removal target text ends before replacement hardware and trailing keep/preserve instructions.
+- Orion removals use the requested amperage or a unique named unit. A generic singular reference matching multiple units grants no broad removal exemption.
+- All three reviewer examples reproduced before the fix (3 failed, 16 passed); the updated affected selection passes 84 tests across three files. TypeScript passes. Final suite: 905 passed, 5 skipped. Isolated build and the six read-only production replays pass.

@@ -266,14 +266,25 @@ export function preserveInitialCustomEquipment(candidate: any, context: ReturnTy
   if (chargerEdit) {
     const editedIds = new Set((existing?.components ?? []).filter((c:any)=>c.type==='orion-dc-dc' && Number(c.properties?.amps)===Number(chargerEdit[1])).map((c:any)=>c.id));
     const branchIds = new Set((existing?.wires ?? []).flatMap((wire:any)=>editedIds.has(wire.fromComponentId)?[wire.toComponentId]:editedIds.has(wire.toComponentId)?[wire.fromComponentId]:[]));
-    const removals = Array.from(prompt.matchAll(/\b(?:remove|delete|disconnect)\s+([^.;\n]+)/gi)).filter(match=>
+    const removals = Array.from(prompt.matchAll(/\b(?:remove|delete|disconnect|replace)\s+([^.;\n]+)/gi)).filter(match=>
       !/\b(?:do not|don't|never)\s*$/i.test(prompt.slice(0,match.index))
-    ).map(match=>match[1].toLowerCase());
+    ).map(match=>match[1].toLowerCase().split(/\b(?:with|and|but|then|keep|preserve)\b/)[0].trim());
+    const removedIds = new Set<string>();
+    for (const target of removals) {
+      const names = (c:any) => [c.id,c.name].filter(Boolean).some(name=>
+        ` ${target} `.includes(` ${String(name).toLowerCase()} `));
+      const orion = /\borions?\b|\b(?:other|second|duplicate)\s+charger\b/.test(target);
+      const rating = orion ? target.match(/\b(\d+)\s*(?:amps?|a)\b/) : undefined;
+      const matches = (existing?.components ?? []).filter((c:any)=>!editedIds.has(c.id) &&
+        (orion ? c.type==='orion-dc-dc' && (!rating || Number(c.properties?.amps)===Number(rating[1]))
+          : names(c) || target.includes(c.type.replaceAll('-', ' '))));
+      const named = matches.filter(names);
+      // A generic singular reference is ambiguous when several units match.
+      const selected = named.length===1 ? named : matches.length===1 || /^all\b/.test(target) ? matches : [];
+      for (const c of selected) removedIds.add(c.id);
+    }
     for (const original of existing?.components ?? []) {
-      if (editedIds.has(original.id) || branchIds.has(original.id)) continue;
-      const typeLabel = original.type.replaceAll('-', ' ');
-      if (removals.some(clause=>clause.includes(String(original.name || original.id).toLowerCase()) ||
-          clause.includes(typeLabel) || (original.type==='orion-dc-dc' && /\b(?:orion|(?:other|second|duplicate)\s+charger)\b/.test(clause)))) continue;
+      if (editedIds.has(original.id) || branchIds.has(original.id) || removedIds.has(original.id)) continue;
       if (!candidate.components.some((c:any) => c.id === original.id)) {
         candidate.components.push(structuredClone(original));
         restoredIds.add(original.id);

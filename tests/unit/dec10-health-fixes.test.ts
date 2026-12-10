@@ -48,6 +48,20 @@ describe('December 10 health fixes',()=>{
   const review=buildDesignReview({components,wires:[w('branch','charger','dc-positive','hub','pos-1')],systemVoltage:12},{valid:true,score:100,issues:[]});
   expect(review.issues).toContainEqual(expect.objectContaining({ruleId:'protection.charger-branch-manual-review',wireId:'branch'}));
  });
+ it('honors an explicit switch replacement alongside the Orion rating edit',()=>{
+  const parts=[c('target','orion-dc-dc',{amps:50}),c('other','orion-dc-dc',{amps:70}),c('old-switch','switch')];
+  const context=createRequirementContext({prompt:'Change the Orion 50 amp to 70 amp. Replace the old switch with a DC breaker.',existingDesign:{components:parts,wires:[]}});
+  const candidate={components:[{...parts[0],properties:{amps:70}},c('new-breaker','dc-breaker')],wires:[]};preserveInitialCustomEquipment(candidate,context);
+  expect(candidate.components.some(c=>c.id==='old-switch')).toBe(false);
+  expect(candidate.components.some(c=>c.id==='other')).toBe(true);
+ });
+ it.each(['Remove the Orion 30 amp','Remove the old switch and keep the other Orion'])('exempts only the actual removal target: %s',action=>{
+  const parts=[c('target','orion-dc-dc',{amps:50}),c('small','orion-dc-dc',{amps:30}),c('large','orion-dc-dc',{amps:70}),c('old-switch','switch')];
+  const context=createRequirementContext({prompt:`Change the Orion 50 amp to 70 amp. ${action}`,existingDesign:{components:parts,wires:[]}});
+  const candidate={components:[{...parts[0],properties:{amps:70}}],wires:[]};preserveInitialCustomEquipment(candidate,context);
+  expect(candidate.components.some(c=>c.id==='large')).toBe(true);
+  expect(candidate.components.some(c=>c.id==='small')).toBe(!action.includes('30 amp'));
+ });
  it.each(['AC load box','AC load center','AC distribution panel'])('treats %s as distribution, not invented appliance demand',name=>{
   const r=extractDesignRequirements(`Add an ${name}`,12);
   expect(r.equipment.map(e=>e.type)).toEqual(['ac-panel']);
