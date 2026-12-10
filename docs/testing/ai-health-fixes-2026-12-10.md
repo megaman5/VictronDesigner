@@ -23,7 +23,7 @@ No model change, timeout change, database writes, log deletion or feedback statu
 - Actual Express endpoint test with mocked provider confirms a replacement on another Lynx port is returned without the obsolete cable, while an unrelated omitted cable survives. No paid model calls.
 - Council regressions before fixes: 5 failed, 45 passed. Updated affected selection: 152 passed across six files, including fallback validation. TypeScript and isolated production build pass.
 - Six production replay cases pass read-only. The former 97-point charger draft now has three explicit protection-review items (score 82); omitted obsolete cable paths clear the parallel errors while preserving unrelated wiring; both Orion chargers remain; the missing Cerbo preflights; duplicate disconnect warnings count once. Backup validation rejects the unverified protection result and primary draft handling remains unchanged, observed directly without provider calls.
-- Final full suite: 902 passed, 5 skipped, no failures. Initial implementation suite: 897 passed, 5 skipped. All checks ran on frozen behavior files.
+- Final full suite: 909 passed, 5 skipped, no failures. Initial implementation suite: 897 passed, 5 skipped. All checks ran on frozen behavior files.
 
 ## Council ledger
 
@@ -40,4 +40,8 @@ One round: GPT-6.1 Sol (high) CHANGES 7/10; Claude Opus 5.5 (high) CHANGES 6/10.
 
 - Explicit replacements now exempt their source equipment from unrelated-restoration. Removal target text ends before replacement hardware and trailing keep/preserve instructions.
 - Orion removals use the requested amperage or a unique named unit. A generic singular reference matching multiple units grants no broad removal exemption.
-- All three reviewer examples reproduced before the fix (3 failed, 16 passed); the updated affected selection passes 84 tests across three files. TypeScript passes. Final suite: 905 passed, 5 skipped. Isolated build and the six read-only production replays pass.
+- All three reviewer examples reproduced before the fix (3 failed, 16 passed); the updated affected selection passes 84 tests across three files. TypeScript passes. First PR follow-up suite: 905 passed, 5 skipped. Isolated build and the six read-only production replays pass.
+
+- Removal-list follow-up: coordinated `and`/comma targets are parsed separately; subsequent replacement actions remain distinct, and keep instructions/negated removals do not authorize other deletions. Three failing-before cases and a negation control pass afterward; 88 affected tests and TypeScript pass.
+- Live pre-deployment validation reproduces the missing Blue Smart protection gate (HTTPS and asset requests succeed; expected gate assertion fails). The same synthetic request is reserved for the post-deployment check; no model call or database write.
+- Removal-list release checks: 909 passed, 5 skipped; TypeScript, isolated build, and six original production replays pass.

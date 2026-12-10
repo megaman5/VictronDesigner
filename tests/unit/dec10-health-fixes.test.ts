@@ -62,6 +62,22 @@ describe('December 10 health fixes',()=>{
   expect(candidate.components.some(c=>c.id==='large')).toBe(true);
   expect(candidate.components.some(c=>c.id==='small')).toBe(!action.includes('30 amp'));
  });
+ it.each(['Remove the switch and the fuse','Remove the switch, the fuse, and keep the other Orion','Remove the switch and replace the fuse with a DC breaker'])('honors every explicit target in %s',action=>{
+  const parts=[c('target','orion-dc-dc',{amps:50}),c('other','orion-dc-dc',{amps:70}),c('sw','switch'),c('old-fuse','fuse',{fuseRating:60}),c('bus','busbar-positive')];
+  const wires=[w('fuse-wire','old-fuse','in','bus','pos-1')];
+  const context=createRequirementContext({prompt:`Change the Orion 50 amp to 70 amp. ${action}`,existingDesign:{components:parts,wires}});
+  const candidate={components:[{...parts[0],properties:{amps:70}},parts[4],c('new-breaker','dc-breaker')],wires:[]};preserveInitialCustomEquipment(candidate,context);
+  expect(candidate.components.some(c=>c.id==='sw'||c.id==='old-fuse')).toBe(false);
+  expect(candidate.components.some(c=>c.id==='other')).toBe(true);
+  expect(candidate.wires.some(w=>w.id==='fuse-wire')).toBe(false);
+ });
+ it('keeps a negated second removal in a coordinated request',()=>{
+  const parts=[c('target','orion-dc-dc',{amps:50}),c('f','fuse'),c('sw','switch')];
+  const context=createRequirementContext({prompt:'Change the Orion 50 amp to 70 amp. Remove the switch and do not remove the fuse',existingDesign:{components:parts,wires:[]}});
+  const candidate={components:[{...parts[0],properties:{amps:70}}],wires:[]};preserveInitialCustomEquipment(candidate,context);
+  expect(candidate.components.some(c=>c.id==='f')).toBe(true);
+  expect(candidate.components.some(c=>c.id==='sw')).toBe(false);
+ });
  it.each(['AC load box','AC load center','AC distribution panel'])('treats %s as distribution, not invented appliance demand',name=>{
   const r=extractDesignRequirements(`Add an ${name}`,12);
   expect(r.equipment.map(e=>e.type)).toEqual(['ac-panel']);

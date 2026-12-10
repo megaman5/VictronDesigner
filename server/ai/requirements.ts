@@ -266,9 +266,9 @@ export function preserveInitialCustomEquipment(candidate: any, context: ReturnTy
   if (chargerEdit) {
     const editedIds = new Set((existing?.components ?? []).filter((c:any)=>c.type==='orion-dc-dc' && Number(c.properties?.amps)===Number(chargerEdit[1])).map((c:any)=>c.id));
     const branchIds = new Set((existing?.wires ?? []).flatMap((wire:any)=>editedIds.has(wire.fromComponentId)?[wire.toComponentId]:editedIds.has(wire.toComponentId)?[wire.fromComponentId]:[]));
-    const removals = Array.from(prompt.matchAll(/\b(?:remove|delete|disconnect|replace)\s+([^.;\n]+)/gi)).filter(match=>
+    const removals = Array.from(prompt.matchAll(/\b(?:remove|delete|disconnect|replace)\s+([^.;\n]*?)(?=\b(?:remove|delete|disconnect|replace|keep|preserve|add|install|connect|wire|change|upgrade)\b|[.;\n]|$)/gi)).filter(match=>
       !/\b(?:do not|don't|never)\s*$/i.test(prompt.slice(0,match.index))
-    ).map(match=>match[1].toLowerCase().split(/\b(?:with|and|but|then|keep|preserve)\b/)[0].trim());
+    ).flatMap(match=>match[1].toLowerCase().split(/\b(?:with|but|then|do not|don't|never)\b/)[0].split(/,|\band\b/).map(target=>target.trim()).filter(Boolean));
     const removedIds = new Set<string>();
     for (const target of removals) {
       const names = (c:any) => [c.id,c.name].filter(Boolean).some(name=>
