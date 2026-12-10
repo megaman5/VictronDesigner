@@ -61,10 +61,30 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
     // from individual cable currents. The installation needs a slot-level review.
     add('lynx.fuse-manual-review',{severity:'warning',category:'unresolved',componentIds:[c.id],message:`Verify each installed fuse in ${c.name || c.id} against its circuit current, cable rating and interrupt capacity; integrated fuse coordination is not calculated.`});
   }
+  // Operating charger current does not verify battery-fed branch protection.
+  // Bare busbars have no slot fuse; retain an explicit coordination gate rather
+  // than approving a smaller charger cable from its normal output alone.
+  if (input.components.some(c => c.type === 'battery')) for (const wire of input.wires) {
+    const endpoints = [[wire.fromComponentId,wire.fromTerminal],[wire.toComponentId,wire.toTerminal]];
+    const charger = endpoints.find(([id,terminal]) => {
+      const c=input.components.find(c=>c.id===id);
+      return (c?.type==='mppt' && terminal==='batt-positive') || (c?.type==='orion-dc-dc' && terminal==='output-positive') || (c?.type==='blue-smart-charger' && terminal==='dc-positive');
+    });
+    if (!charger) continue;
+    const hubEndpoint=endpoints.find(([id])=>id!==charger[0]);
+    const hub=input.components.find(c=>c.id===hubEndpoint?.[0]);
+    if (hub?.type!=='busbar-positive' && !(hub?.type==='lynx-power-in' && !String(hubEndpoint?.[1]).includes('negative') && !String(hubEndpoint?.[1]).startsWith('neg-'))) continue;
+    add('protection.charger-branch-manual-review',{severity:'warning',category:'unresolved',wireId:wire.id,componentIds:[charger[0]!,hub.id],message:`Battery-fed charger branch on unfused ${hub.name || hub.id} requires protection coordination review. Charger output current does not establish cable fault protection.`,suggestion:'Verify a protective device in every battery-fed path against this cable rating and the equipment specifications. A Lynx Power In contains no branch fuses; do not assume the battery main fuse protects every smaller cable.'});
+  }
+  const seenIssues = new Set<string>();
   const enriched = issues.map(issue => {
     const ruleId = (issue as ReviewIssue).ruleId ?? `legacy.${issue.category}.${electricalFingerprint(issue.message.replace(/\d+(\.\d+)?/g, '#').replace(/"[^"]*"/g, '#'))}`;
     const id = electricalFingerprint({ruleId, components: issue.componentIds ?? [], wires: issue.wireIds ?? [issue.wireId], message: issue.message});
     return {...issue, ruleId, id};
+  }).filter(issue => {
+    const key=`${issue.id}:${issue.severity}`;
+    if (seenIssues.has(key)) return false;
+    seenIssues.add(key);return true;
   });
   const errors = enriched.filter(i => i.severity === 'error').length;
   const unresolvedCount = enriched.filter(i => i.category === 'unresolved').length;

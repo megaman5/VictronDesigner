@@ -87,6 +87,20 @@ describe("Requirement-aware AI endpoints", () => {
     expect(JSON.stringify(mocks.create.mock.calls[0][0].messages)).toContain(body.prompt);
     expect(JSON.stringify(mocks.create.mock.calls[0][0].messages)).toContain('private projects in other services are not accessible');
   });
+  it('uses the complete AI Wire proposal without restoring an obsolete cable at another Lynx port',async()=>{
+    const components=[{id:'b',name:'Battery',type:'battery',x:100,y:100,properties:{voltage:12,capacity:200}},{id:'hub',name:'Lynx',type:'lynx-class-t-power-in',x:500,y:100,properties:{fuseRating:225}}];
+    const positive={id:'p',fromComponentId:'b',fromTerminal:'positive',toComponentId:'hub',toTerminal:'fuse-1',polarity:'positive',gauge:'4/0 AWG',length:1};
+    const old={id:'old',fromComponentId:'b',fromTerminal:'negative',toComponentId:'hub',toTerminal:'main-negative',polarity:'negative',gauge:'12 AWG',length:3};
+    const replacement={...old,id:'new',toTerminal:'neg-1',gauge:'4/0 AWG'};
+    mocks.create.mockResolvedValue({choices:[{message:{content:JSON.stringify({wires:[replacement]})}}]});
+    const response=await fetch(`${baseUrl}/api/ai-wire-components`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({components,wires:[positive,old],systemVoltage:12,maxIterations:1})});
+    expect(response.status).toBe(200);
+    const result=await response.json();expect(result.wires).toHaveLength(2);
+    expect(result.wires.some((w:any)=>w.id==='old')).toBe(false);
+    expect(result.wires).toContainEqual(expect.objectContaining({id:'new',toTerminal:'neg-1'}));
+    expect(result.wires).toContainEqual(expect.objectContaining(positive));
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+  });
   it('corrects a ground conductor before stopping for fixed missing AC demand',async()=>{
     const components=[{id:'m',type:'multiplus',name:'MultiPlus',x:100,y:100,properties:{voltage:12,powerRating:3000}},{id:'p',type:'ac-panel',name:'AC Panel',x:500,y:100,properties:{}}];
     const wires=['hot','neutral','ground'].map(polarity=>({id:polarity,fromComponentId:'m',fromTerminal:`ac-out-${polarity}`,toComponentId:'p',toTerminal:`main-in-${polarity}`,polarity,gauge:'4 AWG',length:3}));

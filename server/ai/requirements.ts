@@ -39,6 +39,16 @@ export function createRequirementContext(body: any) {
   const parsed = designRequirementsSchema.safeParse(body.requirements || extractDesignRequirements(String(body.prompt || ''), systemVoltage));
   if (!parsed.success) throw Object.assign(new Error(`Invalid design requirements: ${parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`), { status: 400 });
   const requirements = parsed.data;
+  // Older load-box prompts were saved as appliance requirements. Correct only
+  // that proven parser shape; retain genuine appliance specifications.
+  const savedPrompt = requirements.constraints.join(' ');
+  const savedEquipment = extractDesignRequirements(savedPrompt, systemVoltage).equipment;
+  if (/\bac load (?:box(?:es)?|cent(?:er|re)s?)\b/i.test(savedPrompt) &&
+      savedEquipment.some(e => e.type === 'ac-panel') && !savedEquipment.some(e => e.type === 'ac-load')) {
+    for (const requirement of requirements.equipment) {
+      if (requirement.type === 'ac-load' && !requirement.name && !Object.keys(requirement.minimumProperties).length && !Object.keys(requirement.exactProperties ?? {}).length) requirement.type = 'ac-panel';
+    }
+  }
   const extracted = extractDesignRequirements(prompt, systemVoltage);
   for (const required of extracted.equipment.filter(e => e.type === 'custom')) {
     const present=requirements.equipment.find(e => e.type === required.type && e.name?.toLowerCase() === required.name?.toLowerCase());
@@ -200,7 +210,18 @@ export function preserveRepairEquipment(candidate: any, best: any, fixed: any[] 
     if (allowWireLengthChanges && Number(wire.length) > 0 && Number(wire.length) !== Number(original.length)) return { ...original, length: wire.length, gauge: wire.gauge ?? original.gauge, lengthEstimated: true };
     return original;
   });
-  for (const remaining of Array.from(stableWires.values())) candidate.wires.push(...remaining);
+  // A new DC edge between the same parts can replace a cable landing on a
+  // different bus port. Restore unrelated omissions and deliberate parallel
+  // runs, but not the obsolete edge beside that replacement. AC/data/custom
+  // terminals can represent independent circuits and are not interchangeable.
+  const pairKey = (wire:any) => JSON.stringify([[wire.fromComponentId,wire.toComponentId].sort(),wire.polarity]);
+  const originalEdges = new Set((best?.wires ?? []).map(connectionKey));
+  const customIds = new Set((best?.components ?? []).filter((c:any)=>c.type==='custom').map((c:any)=>c.id));
+  const replaceableDC = (wire:any) => ['positive','negative'].includes(wire.polarity) &&
+    !customIds.has(wire.fromComponentId) && !customIds.has(wire.toComponentId) &&
+    !/data|ve[-.]|hdmi|usb|tank|signal|return/i.test(`${wire.fromTerminal} ${wire.toTerminal}`);
+  const replacedPairs = new Set(candidate.wires.filter((wire:any)=>replaceableDC(wire) && !originalEdges.has(connectionKey(wire))).map(pairKey));
+  for (const remaining of Array.from(stableWires.values())) candidate.wires.push(...remaining.filter(wire=>!replaceableDC(wire) || !replacedPairs.has(pairKey(wire))));
   if (!fixed.length && best?.components?.length) resolveCandidateCollisions(candidate, new Set(preserve.keys()));
 }
 // nginx closes proxied requests at 300s and non-streaming AI Wire sends no
@@ -239,6 +260,37 @@ export function preserveInitialCustomEquipment(candidate: any, context: ReturnTy
     }
   }
 
+  // A rating change to one Orion must not delete a different installed unit.
+  const chargerEdit = prompt.match(/\b(?:change|upgrade|replace)\s+(?:the\s+)?orion\s+(\d+)\s*(?:amps?|a)\b[^.;\n]*?\bto\s+(\d+)\s*(?:amps?|a)\b/i);
+  const restoredIds = new Set<string>();
+  if (chargerEdit) {
+    const editedIds = new Set((existing?.components ?? []).filter((c:any)=>c.type==='orion-dc-dc' && Number(c.properties?.amps)===Number(chargerEdit[1])).map((c:any)=>c.id));
+    const branchIds = new Set((existing?.wires ?? []).flatMap((wire:any)=>editedIds.has(wire.fromComponentId)?[wire.toComponentId]:editedIds.has(wire.toComponentId)?[wire.fromComponentId]:[]));
+    const removals = Array.from(prompt.matchAll(/\b(?:remove|delete|disconnect|replace)\s+([^.;\n]*?)(?=\b(?:remove|delete|disconnect|replace|keep|preserve|add|install|connect|wire|change|upgrade)\b|[.;\n]|$)/gi)).filter(match=>
+      !/\b(?:do not|don't|never)\s*$/i.test(prompt.slice(0,match.index))
+    ).flatMap(match=>match[1].toLowerCase().split(/\b(?:with|but|then|do not|don't|never)\b/)[0].split(/,|\band\b/).map(target=>target.trim()).filter(Boolean));
+    const removedIds = new Set<string>();
+    for (const target of removals) {
+      const names = (c:any) => [c.id,c.name].filter(Boolean).some(name=>
+        ` ${target} `.includes(` ${String(name).toLowerCase()} `));
+      const orion = /\borions?\b|\b(?:other|second|duplicate)\s+charger\b/.test(target);
+      const rating = orion ? target.match(/\b(\d+)\s*(?:amps?|a)\b/) : undefined;
+      const matches = (existing?.components ?? []).filter((c:any)=>!editedIds.has(c.id) &&
+        (orion ? c.type==='orion-dc-dc' && (!rating || Number(c.properties?.amps)===Number(rating[1]))
+          : names(c) || target.includes(c.type.replaceAll('-', ' '))));
+      const named = matches.filter(names);
+      // A generic singular reference is ambiguous when several units match.
+      const selected = named.length===1 ? named : matches.length===1 || /^all\b/.test(target) ? matches : [];
+      for (const c of selected) removedIds.add(c.id);
+    }
+    for (const original of existing?.components ?? []) {
+      if (editedIds.has(original.id) || branchIds.has(original.id) || removedIds.has(original.id)) continue;
+      if (!candidate.components.some((c:any) => c.id === original.id)) {
+        candidate.components.push(structuredClone(original));
+        restoredIds.add(original.id);
+      }
+    }
+  }
   const removalClauses = Array.from(prompt.toLowerCase().matchAll(/\b(?:remove|delete|replace)\s+([^.;\n]+)/g)).map(match => match[1].replace(/^(?:the|all|this)\s+/, ''));
   const custom = (existing?.components ?? []).filter((c: any) => c.type === 'custom' && !removalClauses.some(clause => clause.startsWith(String(c.name).toLowerCase()) || /^custom(?: components?)?\b/.test(clause)));
   for (const original of custom) {
@@ -256,7 +308,7 @@ export function preserveInitialCustomEquipment(candidate: any, context: ReturnTy
     }
   }
   const present = new Set((candidate.components ?? []).map((c: any) => c.id));
-  const customIds = new Set(custom.map((c: any) => c.id));
+  const customIds = new Set([...custom.map((c: any) => c.id), ...Array.from(restoredIds)]);
   candidate.wires ??= [];
   const endpointKey = (wire: any) => [`${wire.fromComponentId}:${wire.fromTerminal}`,`${wire.toComponentId}:${wire.toTerminal}`].sort().join('|');
   // Only new proposed connections indicate rewiring. Restoring one omitted

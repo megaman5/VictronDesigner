@@ -3,7 +3,7 @@ import { panelOperatingValue } from './pv-analysis';
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts, converterRatio } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-12-08.1';
+export const AI_POLICY_VERSION = '2026-12-10.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -21,6 +21,8 @@ export function wirePreflight(components: any[], requirements?: DesignRequiremen
       if (voltage>0 && voltage!==requirements.dcVoltage && !components.some(c => c.type === 'orion-dc-dc' && converterRatio(c)?.inV === requirements.dcVoltage && converterRatio(c)?.outV === voltage)) blockers.push({kind:'missing-specification',componentIds:[c.id],field:'voltage',message:`${c.name || c.id} is rated ${voltage}V but the project is ${requirements.dcVoltage}V. Confirm the intended system voltage or add the correct converter before AI Wire.`});
     }
   }
+  const displays = components.filter(c => c.type === 'gx-touch');
+  if (displays.length && !components.some(c => c.type === 'cerbo')) blockers.push({kind:'missing-equipment',componentIds:displays.map(c=>c.id),suggestedType:'cerbo',message:'Add a Cerbo GX for the GX Touch HDMI and USB power connections before AI Wire. The display cannot connect directly to the battery.'});
   const mppts = components.filter(c => c.type === 'mppt');
   if (mppts.length && !components.some(c => c.type === 'solar-panel')) blockers.push({ kind: 'missing-equipment', message: 'Add the solar panels connected to your MPPT before running AI Wire.', componentIds: mppts.map(c => c.id), suggestedType: 'solar-panel' });
   if (requirements && ((requirements.equipment?.length ?? 0) || requirements.aggregates?.some(r => r.type === 'solar-panel'))) {
