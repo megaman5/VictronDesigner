@@ -42,7 +42,7 @@ const equipmentPatterns: [string, string][] = [
   ['mppt', '(?:mppt(?: controller)?|solar controller)s?'], ['smartshunt', 'smartshunts?'],
   ['multiplus', 'multiplus(?:-ii)?'], ['inverter', 'inverters?'],
   ['cerbo', 'cerbo(?: gx)?'], ['gx-touch', 'gx touch(?: 50| 70)?'], ['tank-sender', '(?:tank|fuel|water) (?:senders?|sensors?)'], ['dc-panel', 'dc (?:distribution )?panels?'],
-  ['ac-panel', 'ac (?:distribution )?panels?'], ['dc-load', 'dc loads?'], ['ac-load', 'ac loads?'],
+  ['ac-panel', 'ac (?:(?:distribution )?panels?|load (?:box(?:es)?|cent(?:er|re)s?))'], ['dc-load', 'dc loads?'], ['ac-load', 'ac loads?'],
 ];
 function excludedEquipmentAt(prompt: string, index: number) {
   const clause = prompt.slice(0, index).split(/[.;\n]/).at(-1) || '';
@@ -77,6 +77,8 @@ export function extractDesignRequirements(prompt: string, dcVoltage: number): De
     const regex = new RegExp(`\\b(?:(\\d+)\\s+)?(${pattern})\\b`, 'gi');
     for (const match of Array.from(prompt.matchAll(regex))) {
       if (excludedAt(match.index!) || (['multiplus','inverter'].includes(type) && replacedEquipmentAt(prompt, match.index!))) continue;
+      // A load center/box is distribution hardware, not an appliance demand.
+      if (type === 'ac-load' && /^\s+(?:box(?:es)?|cent(?:er|re)s?)\b/i.test(prompt.slice(match.index! + match[0].length))) continue;
       // A mounting accessory is not a second powered display.
       if (type === 'gx-touch' && /^(?:\s+(?:50|70))?\s+(?:wall\s+)?mount(?:ing)?\b/i.test(prompt.slice(match.index! + match[0].length))) continue;
       // A model suffix such as 100/50 MPPT or 2012 inverter is not a quantity.
