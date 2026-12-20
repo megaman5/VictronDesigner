@@ -309,7 +309,13 @@ export default function SchematicDesigner() {
 
   // All persistent canvas changes share one document boundary.
   const { document: designDocument, sequence: documentSequence, setComponents, setWires, setSystemVoltage,
-    replaceDocument, updateDocument, undo, redo, canUndo, canRedo, undoLabel, redoLabel, beginTransaction, endTransaction } = useDesignDocument(initializeState, normalizeEditorDocument);
+    replaceDocument: replaceDocumentOnly, updateDocument, undo, redo, canUndo, canRedo, undoLabel, redoLabel, beginTransaction, endTransaction } = useDesignDocument(initializeState, normalizeEditorDocument);
+  // Goes up when a whole design arrives, so the canvas brings all of it into view.
+  const [fitRequest, setFitRequest] = useState(0);
+  const replaceDocument = (input: unknown) => {
+    replaceDocumentOnly(input);
+    setFitRequest(count => count + 1);
+  };
   const { components, wires, systemVoltage } = designDocument;
   const requestedWireUnits = (designDocument.requirements as DesignRequirements | undefined)?.wireUnits;
   useEffect(() => {
@@ -809,6 +815,7 @@ export default function SchematicDesigner() {
               if (data.requirements?.wireUnits === "metric") { setWireGaugeFormat("metric"); setLengthUnit("m"); }
               if (applyAIChanges({ components: data.components || [], wires: wiresWithIds, systemVoltage: data.systemVoltage ?? systemVoltage,
                 requirements: data.requirements })) {
+                setFitRequest(count => count + 1);
                 toast(aiResultNotice(data, 'Design'));
               }
               setAiDialogOpen(false);
@@ -2223,7 +2230,7 @@ export default function SchematicDesigner() {
         </Tooltip>
 
         <CanvasViewTransition mode={canvasMode} render3D={onReady => <Suspense fallback={null}>
-            <Design3DView onReady={onReady} components={components} wires={wires} routingOptions={wireRoutingOptions}
+            <Design3DView onReady={onReady} fitRequest={fitRequest} components={components} wires={wires} routingOptions={wireRoutingOptions}
               showWireLabels={showWireLabels} wireGaugeFormat={wireGaugeFormat} lengthUnit={lengthUnit}
               viewMode={viewMode} wireCalculations={wireCalculations}
               selectedComponentId={selectedComponent?.id} selectedWireId={selectedWire?.id}
@@ -2262,6 +2269,7 @@ export default function SchematicDesigner() {
           wireRoutingOptions={wireRoutingOptions}
           onWireRoutingOptionsChange={setWireRoutingOptions}
           showWireRoutingSelector={wireRoutingSelectorEnabled}
+          fitRequest={fitRequest}
         />
         } />
 
