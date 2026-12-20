@@ -163,10 +163,16 @@ function joinToTerminals(
   route: Array<{ x: number; y: number }>, from: Connector, to: Connector,
 ): Array<{ x: number; y: number }> {
   const points = route.map(p => ({ ...p }));
-  // A route with no length has no run to slide; join it through the grid point.
+  // Both stubs can end on the same grid point, leaving no run to slide. Each
+  // still leaves its terminal the way that terminal faces.
   if (points.length < 2) {
-    return [from.point, { x: from.grid.x, y: from.point.y }, from.grid,
-      to.grid, { x: to.grid.x, y: to.point.y }, to.point];
+    const stub = ({ point, orientation, grid }: Connector) =>
+      orientation === 'top' || orientation === 'bottom' ? { x: point.x, y: grid.y } : { x: grid.x, y: point.y };
+    const a = stub(from), b = stub(to);
+    // Stubs already on one line join directly; a detour via the grid point
+    // would poke out and back.
+    const corner = a.x === b.x || a.y === b.y ? [] : [from.grid];
+    return [from.point, a, ...corner, b, to.point];
   }
 
   const align = (run: Array<{ x: number; y: number }>, end: Connector) => {

@@ -35,6 +35,15 @@ describe('wires leaving off-grid terminals', () => {
     }
   });
 
+  it('still leaves close facing terminals the way they face', () => {
+    // Both stubs end on the same grid point here.
+    const start = { x: 404, y: 136 }, end = { x: 397, y: 184 };
+    expect(route(start, end, 'bottom', 'top')).toEqual(
+      [start, { x: 404, y: 160 }, { x: 397, y: 160 }, end]);
+    const aligned = { x: start.x, y: end.y };
+    expect(route(start, aligned, 'bottom', 'top')).toEqual([start, aligned]);
+  });
+
   it('keeps a full lane step for wires that share a terminal', () => {
     const start = { x: 488, y: 136 };
     const points = route(start, { x: 900, y: 600 }, 'bottom', 'top', { start: GRID_SIZE, end: 0 });
