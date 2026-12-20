@@ -49,6 +49,25 @@ export function clientForModel(model: string): OpenAI {
   return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 }
 
+export interface ModelRequestProfile {
+  reasoningEffort?: "low" | "medium" | "high";
+}
+
+/**
+ * Per-model request settings for the primary model. Some models think until
+ * they run out of output budget: meta/muse-ember-1.1 at its default effort
+ * spent 26k-32k of a 32k budget reasoning and returned no design or a cut-off
+ * one (finish_reason "length") on 3 of 5 core designs. At "medium" it finished
+ * 5/5 in ~20s (benchmarked 2026-12-18). Models not listed keep their defaults.
+ */
+const MODEL_REQUEST_PROFILES: Record<string, ModelRequestProfile> = {
+  "meta/muse-ember-1.1": { reasoningEffort: "medium" },
+};
+
+export function modelRequestProfile(model: string): ModelRequestProfile {
+  return MODEL_REQUEST_PROFILES[model] ?? {};
+}
+
 /** The key a given model needs, so a "no key" guard checks the right one. */
 export function hasKeyForModel(model: string): boolean {
   if (isGeminiModel(model)) return Boolean(process.env.GEMINI_API_KEY);

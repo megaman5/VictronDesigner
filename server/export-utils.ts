@@ -3,6 +3,8 @@ import type { Schematic, SchematicComponent, Wire } from "@shared/schema";
 import { validateDesign } from "./design-validator";
 import { calculateInverterDCInput, getACVoltage } from "./wire-calculator";
 import { FUSE_TYPES, getFuseType } from "@shared/protection-devices";
+import { analyzeElectricalDesign } from "@shared/electrical-analysis";
+import { lynxSlotPlans } from "@shared/protection-analysis";
 
 type WireGaugeFormat = "awg" | "metric";
 
@@ -183,9 +185,17 @@ export function generateShoppingList(schematic: Schematic, wireGaugeFormat: Wire
 
   // Aggregate wires by gauge
   const wiresByGauge = new Map<string, number>();
+  const lynxInput = { components, wires, systemVoltage: schematic.systemVoltage || 12 } as Parameters<typeof analyzeElectricalDesign>[0];
+  const lynxPlans = lynxSlotPlans(lynxInput, analyzeElectricalDesign(lynxInput));
   for (const c of components.filter(c=>['lynx-distributor','lynx-class-t-power-in'].includes(c.type))) {
     const slots=new Set(wires.flatMap(w=>w.fromComponentId===c.id && w.fromTerminal?.startsWith('fuse-')?[w.fromTerminal]:w.toComponentId===c.id && w.toTerminal?.startsWith('fuse-')?[w.toTerminal]:[]));
-    if (slots.size) itemMap.set(`lynx-fuses-${c.id}`,{category:'Circuit Protection',item:`${c.type==='lynx-class-t-power-in'?'Class-T':'MEGA'} fuse`,quantity:slots.size,description:`${c.properties?.fuseRating || 'Rating required'}A — separate fuses for ${c.name}; verify each circuit`});
+    if (!slots.size) continue;
+    // Buy the size each slot needs: its own rating when that fits, else the calculated one.
+    const ratings = lynxPlans.filter(p=>p.component.id===c.id).map(p=>{
+      const amps = p.rating && !p.problem ? p.rating : p.pick;
+      return `${p.slot.replace('fuse-','F')}: ${amps ? `${amps}A` : 'cable needs changing first'}`;
+    });
+    itemMap.set(`lynx-fuses-${c.id}`,{category:'Circuit Protection',item:`${c.type==='lynx-class-t-power-in'?'Class-T':'MEGA'} fuse`,quantity:slots.size,description:`${ratings.join(', ')} — separate fuses for ${c.name}`});
   }
 
   wires.forEach((wire) => {

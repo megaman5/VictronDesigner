@@ -1,7 +1,7 @@
 import type { AnalysisComponent, AnalysisWire, ElectricalValue } from './electrical-analysis';
 import { DEVICE_DEFINITIONS } from './device-definitions';
 
-export interface PVWireValue extends ElectricalValue { sizingCurrentA?: number; issues?: string[] }
+export interface PVWireValue extends ElectricalValue { sizingCurrentA?: number; issues?: string[]; warnings?: string[] }
 const valid = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const unknown = (reason: string, unsupported = false): PVWireValue => ({ status: unsupported ? 'unsupported' : 'unknown', reason, source: 'PV circuit', assumptions: [] });
 
@@ -106,30 +106,34 @@ export function analyzePVCircuits(components: AnalysisComponent[], wires: Analys
     }
     const panelUse = new Set<string>();
     let error: PVWireValue | undefined;
+    const issues: string[] = [], warnings: string[] = [];
     const strings = paths.map(path => {
       const panels = path.filter(edge => edge.panel).map(edge => edge.panel!);
-      let voltage = 0, current = 0, sizing = 0, voc = 0;
+      let voltage = 0, current = 0, low = Infinity, high = 0, sizing = 0, voc = 0;
       const assumptions: string[] = [];
       for (const panel of panels) {
         if (panelUse.has(panel.id)) error = unknown('PV strings share panels; cross-connected arrays require review.', true);
         panelUse.add(panel.id);
         const value = panelOperatingValue(panel);
         if (value.status !== 'known') { error = value; continue; }
-        if (current && Math.abs(current - value.currentA!) > Math.max(current, value.currentA!) * .01)
-          error = unknown('Series panels have mismatched operating currents; use matched panels or separate MPPT inputs.', true);
-        current = value.currentA!;
+        // A series string runs at about its weakest panel; the cable is still sized for the strongest.
+        low = Math.min(low, value.currentA!); high = Math.max(high, value.currentA!); current = high;
         voltage += value.voltageV!;
         const p = panel.properties ?? {};
         sizing = Math.max(sizing, (p.isc ?? current) * 1.25 * 1.25);
         if (!valid(p.isc)) assumptions.push('Isc not supplied: provisional conductor estimate uses 1.5625 × Imp; confirm with the panel datasheet Isc.');
         if (valid(p.voc)) voc += p.voc; else voc = NaN;
       }
+      if (high - low > high * .01) warnings.push(`Panels wired in series have different currents (${low.toFixed(1)}A and ${high.toFixed(1)}A), so the whole string is held to about ${low.toFixed(1)}A. Use matched panels or a separate MPPT.`);
       return { path, voltage, current, sizing, voc, assumptions };
     });
-    if (strings.some(s => Math.abs(s.voltage - strings[0].voltage) > strings[0].voltage * .01))
-      error = unknown('Parallel PV strings have mismatched Vmp voltages; use matching strings or separate MPPT inputs.', true);
+    const minV = Math.min(...strings.map(s => s.voltage)), maxV = Math.max(...strings.map(s => s.voltage));
+    if (!error && maxV - minV > maxV * .01) {
+      const message = `Solar strings wired in parallel have different voltages (${minV.toFixed(1)}V and ${maxV.toFixed(1)}V Vmp). ${maxV - minV > maxV * .1 ? 'The higher-voltage string is dragged down and most of its power is lost' : 'Some power is lost'}. Use the same number of matching panels in each string, or a separate MPPT.`;
+      (maxV - minV > maxV * .1 ? issues : warnings).push(message);
+    }
     if (error) { for (const edge of circuitWires) result.set(edge.wire!.id, error); continue; }
-    const issues: string[] = [], assumptions = Array.from(new Set(strings.flatMap(s => s.assumptions)));
+    const assumptions = Array.from(new Set(strings.flatMap(s => s.assumptions)));
     assumptions.push('Series panel voltages add; parallel string currents add. PV voltage is independent of battery voltage.',
       'PV conductor sizing uses 1.25 × 1.25 × Isc when provided; voltage-drop checks conservatively use the sizing current and string Vmp.');
     const maxVoltage = controller.properties?.maxPVVoltage;
@@ -141,8 +145,8 @@ export function analyzePVCircuits(components: AnalysisComponent[], wires: Analys
     for (const edge of circuitWires) {
       const flowing = strings.filter(s => s.path.includes(edge));
       result.set(edge.wire!.id, { status: 'known', currentA: flowing.reduce((sum, s) => sum + s.current, 0),
-        voltageV: strings[0].voltage, sizingCurrentA: flowing.reduce((sum, s) => sum + s.sizing, 0),
-        source: 'terminal-aware PV series/parallel string demand', assumptions, issues });
+        voltageV: minV, sizingCurrentA: flowing.reduce((sum, s) => sum + s.sizing, 0),
+        source: 'terminal-aware PV series/parallel string demand', assumptions, issues, warnings });
     }
   }
   return result;

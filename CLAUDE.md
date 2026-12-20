@@ -674,6 +674,30 @@ Required for full functionality:
 
 ## Recent Changes
 
+**"Manual review" notes replaced by calculations** (Dec 20, engine 1.9.0) - the
+checker gave up on 177 of 254 real AI designs (Nov 29 - Dec 20), which also made
+most AI Wire runs log as failed. Now 72, mostly unfinished circuits or values
+only the user has. `shared/protection-analysis.ts`:
+
+- **Lynx slots**: fuse >= slot current and <= what the cable allows (next
+  standard size, max 150% of ampacity). Per-slot `properties.fuseRatings`
+  (`{"fuse-1": 60}`), else read from the name, else shared `fuseRating`. A wrong
+  *shared* rating is a warning naming the right fuse; a wrong per-slot one is an
+  error. The shopping list uses the calculated sizes.
+- **Charger branches** (`protection.charger-branch`, error): every path from a
+  charger's output cable to a battery needs a fuse that protects that cable. AI
+  Wire cannot add one, so it stops with `fixed-equipment-needs-review`.
+- **Now calculated**: BMV (no draw), bolted Lynx links (current vs module
+  rating), MPPT with only `amps`, inverter-fed chargers (volts x amps bound),
+  mismatched PV panels/strings, custom parts with one +/- pair and declared
+  watts/amps (checked as load *and* charger).
+- AC loads on shore power no longer report "no inverter found".
+
+Errors on that corpus went 126 -> 284: mostly charger cables behind a 200-400A main
+fuse. New error types were sampled by hand. Benchmarked: Hydrogen core-designs
+81.1 (was 80.4/84.0), pass rate 70% (was 20-30%); Ember ai-regressions 91.6.
+Not done: AI lookup of what an undescribed custom part is (~8 of 254 designs).
+
 **AI repairs send edits, not whole designs** (Oct 26) - after the first pass,
 the AI replies with an edit list (add/remove/move/update a part or wire,
 `server/ai/design-edits.ts`) applied to the best design so far; untouched parts
@@ -702,7 +726,44 @@ A model without vision is refused with a 400. Tried on a real forum diagram
 (23 parts, Lynx/Orion/2 MPPTs/MultiPlus): Argon copied the parts, ratings and
 gauges in one 85s pass, score 87.
 
-**Production model is now gemini-4-argon** (Oct 24) - on core-designs at the
+**Production model is now gemini-4-hydrogen** (Dec 17) - Google retired
+gemini-4-argon on Dec 15 and silently redirected it to gemini-4-carbon, so
+production ran Carbon for two days while logs still said "argon" (AI Wire
+passed 1/14 vs 97/179 before, ~2x slower). Benchmarked on the current prompt
+(1 repeat each, 180s limit; costs from list prices):
+
+| model | core-designs | finished | ai-regressions | AI Wire time |
+|---|---|---|---|---|
+| gemini-4-hydrogen | 81.4 | 5/5 | 85.0 | ~11s |
+| gpt-6.3-astra | 73.6 | 5/5 | 69.7 | ~9s |
+| gemini-4-carbon | 70.2 | 5/5 | 85.0 | ~25s |
+| gemini-4-neon | 96 (2 finished) | 2/5 | 86.6 | ~42s |
+| gemini-3.8-flash | 78.0 | 4/5 | 82.4 | ~12s |
+
+Neon times out under the production limit; Astra costs ~2x Hydrogen and is
+weak on parallel banks / Lynx wiring. Single samples - rerun before trusting
+small gaps. The pass-rate drop also predates the redirect (Dec 14: 0/13).
+
+**meta/muse-ember-1.1 and per-model request profiles** (Dec 18) - in an
+OpenRouter sweep Muse Ember's "broken JSON" was not bad JSON: it spent 26k-32k
+of the 32k output budget *reasoning* and was cut off (`finish_reason:
+length`). `modelRequestProfile()` in `server/ai/model-client.ts` now sets
+`reasoning_effort: "medium"` for it on the primary call; unlisted models are
+unchanged. 4 passes, 2 repeats vs Hydrogen: AI Wire 91.2 vs 91.0 at ~6s vs
+~18s and ~1/35th the cost; full designs 68 vs ~82 (weak on alternator charging
+and branch fusing). Good AI Wire model, not a full-design one - so AI Wire
+now has its own setting: `ai_wire_model` (Admin Settings -> "AI Wire Model",
+`appSettingsStorage.getAIWireModel()`), used only by `/api/ai-wire-components`.
+Empty follows `ai_model`. Set to meta/muse-ember-1.1 on Dec 18; full designs
+stay on Hydrogen.
+
+The benchmark runner also now uses production's `parseAIDesign` (an empty
+design used to score ~90 because no parts means no issues - stepfun/step-5
+"won" that way), keeps the best design when a later pass is unparseable and
+retries an unparseable first pass (as production does), and reports a reply
+cut off at the token limit as "ran out of output tokens".
+
+**Production model was gemini-4-argon** (Oct 24) - on core-designs at the
 production 180s limit it finished 9/10 full designs (flash 7/10), median
 ~101s vs ~158s, ~$0.05 vs ~$0.07 each. Flash's finished designs scored higher
 on the validator (98 vs 81, partly checker false alarms on Argon's Cyrix and

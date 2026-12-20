@@ -77,11 +77,15 @@ describe('PV circuit analysis', () => {
     const shorted = analyze([panel('pv'), controller()], [...leads(), w('short', 'pv', 'positive', 'pv', 'negative')]);
     expect(shorted.wires['pv+'].status).toBe('unknown');
   });
-  it('rejects parallel conductors, mismatched series currents and mismatched parallel voltages', () => {
+  it('rejects parallel conductors, and calculates mismatched panels while reporting them', () => {
     expect(analyze([panel('pv'), controller()], [...leads(), w('duplicate', 'pv', 'positive', 'mppt', 'pv-positive')]).wires['pv+'].status).toBe('unsupported');
     const series = [w('p', 'a', 'positive', 'mppt', 'pv-positive'), w('s', 'a', 'negative', 'b', 'positive'), w('n', 'b', 'negative', 'mppt', 'pv-negative')];
-    expect(analyze([panel('a'), panel('b', { watts: 120 }), controller()], series).wires.p.status).toBe('unsupported');
-    expect(analyze([panel('a'), panel('b', { voltage: 20 }), controller()], [...leads('a'), ...leads('b')]).wires['a+'].status).toBe('unsupported');
+    const uneven = analyze([panel('a'), panel('b', { watts: 120 }), controller()], series).wires.p;
+    expect(uneven).toMatchObject({ status: 'known', currentA: 10 });
+    expect(uneven.warnings?.join()).toContain('held to about 5.0A');
+    const parallel = analyze([panel('a'), panel('b', { voltage: 12, watts: 120 }), controller()], [...leads('a'), ...leads('b')]).wires['a+'];
+    expect(parallel.status).toBe('known');
+    expect(parallel.issues.join()).toContain('different voltages (12.0V and 24.0V');
   });
   it('rejects an array connected to multiple controllers or battery-side terminals', () => {
     const result = analyze([panel('pv'), controller(), controller('other')], [...leads(), ...leads('pv', 'other').map(wire => ({ ...wire, id: `other${wire.id}` }))]);

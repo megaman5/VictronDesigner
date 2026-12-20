@@ -1,6 +1,7 @@
 import { dataConnectionIssues } from './data-connections';
 import type { ValidationIssue, ValidationResult } from './schema';
 import { designRequirementsSchema, checkDesignRequirements, type RequirementCheck } from './design-requirements';
+import { protectionIssues } from './protection-analysis';
 import { analyzeElectricalDesign, electricalFingerprint, type AnalysisResult, type AnalysisOptions, type AnalysisComponent, type AnalysisWire } from './electrical-analysis';
 
 export type ReviewStatus = 'unchecked' | 'stale' | 'checking' | 'current' | 'failed';
@@ -39,10 +40,14 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
       for (const message of parsed.data.manualChecks ?? []) add('requirement.manual-review', {severity:'warning',category:'unresolved',message});
     } else add('requirement.invalid', {severity:'warning', category:'unresolved', message:'The saved requirements checklist could not be checked.'});
   }
+  const arrayIssues = new Map<string, 'error' | 'warning'>();
   for (const value of Object.values(analysis.wires)) {
     if (value.reason === 'Data cables are not sized as power conductors.') continue;
     if (value.status !== 'known') add(`analysis.${value.status}`, { severity: 'warning', category: 'unresolved', wireId: value.wireId, message: value.reason ?? 'Wire analysis is unresolved.', suggestion: 'Review the connected equipment and declared values. This wire has no verified sizing result.' });
+    // A fault in the array, not in each of its wires: report it once.
+    for (const message of value.warnings ?? []) arrayIssues.set(message, 'warning');
     for (const message of value.issues) {
+      if (message.startsWith('Solar strings wired in parallel')) { arrayIssues.set(message, 'error'); continue; }
       const equipmentRating = /Set the continuous current rating|exceeds its [\d.]+A continuous rating/.test(message);
       // Issues are verified checks, including those retained from a known relay state.
       // An unresolved result in another state must not erase a proven conductor overload.
@@ -51,31 +56,9 @@ export function buildDesignReview(input: {components: AnalysisComponent[]; wires
     }
     for (const message of value.status === 'known' ? value.ratedOutputWarnings ?? [] : []) add('analysis.rated-output', {severity: 'warning', category: 'wire-sizing', wireId: value.wireId, message, suggestion: 'Upsize this cable if the inverter may run at full power later (Victron sizes the battery cable for the inverter rating).'});
   }
+  for (const [message, severity] of Array.from(arrayIssues)) add('analysis.pv-array', { severity, category: 'electrical', message });
   for (const [id, value] of Object.entries(analysis.components)) if (value.status === 'unsupported') add('analysis.component-unsupported', {severity:'warning', category:'unresolved', componentIds:[id], message:value.reason ?? 'Component analysis is unsupported.'});
-  for (const c of input.components.filter(c=>['lynx-distributor','lynx-class-t-power-in'].includes(c.type))) {
-    const used=input.wires.filter(w=>(w.fromComponentId===c.id && w.fromTerminal?.startsWith('fuse-')) || (w.toComponentId===c.id && w.toTerminal?.startsWith('fuse-')));
-    if (!used.length) continue;
-    const rating=Number(c.properties?.fuseRating);
-    if (!(rating>0) || (c.type==='lynx-class-t-power-in' && ![225,250,300,350,400].includes(rating))) add('analysis.equipment-rating',{severity:'error',category:'unresolved',componentIds:[c.id],message:`Set the installed ${c.type==='lynx-class-t-power-in'?'Class-T':'MEGA'} fuse rating for ${c.name || c.id}. Fuse holders alone do not provide protection.`});
-    // Several conductors on one slot share one fuse: do not certify their total
-    // from individual cable currents. The installation needs a slot-level review.
-    add('lynx.fuse-manual-review',{severity:'warning',category:'unresolved',componentIds:[c.id],message:`Verify each installed fuse in ${c.name || c.id} against its circuit current, cable rating and interrupt capacity; integrated fuse coordination is not calculated.`});
-  }
-  // Operating charger current does not verify battery-fed branch protection.
-  // Bare busbars have no slot fuse; retain an explicit coordination gate rather
-  // than approving a smaller charger cable from its normal output alone.
-  if (input.components.some(c => c.type === 'battery')) for (const wire of input.wires) {
-    const endpoints = [[wire.fromComponentId,wire.fromTerminal],[wire.toComponentId,wire.toTerminal]];
-    const charger = endpoints.find(([id,terminal]) => {
-      const c=input.components.find(c=>c.id===id);
-      return (c?.type==='mppt' && terminal==='batt-positive') || (c?.type==='orion-dc-dc' && terminal==='output-positive') || (c?.type==='blue-smart-charger' && terminal==='dc-positive');
-    });
-    if (!charger) continue;
-    const hubEndpoint=endpoints.find(([id])=>id!==charger[0]);
-    const hub=input.components.find(c=>c.id===hubEndpoint?.[0]);
-    if (hub?.type!=='busbar-positive' && !(hub?.type==='lynx-power-in' && !String(hubEndpoint?.[1]).includes('negative') && !String(hubEndpoint?.[1]).startsWith('neg-'))) continue;
-    add('protection.charger-branch-manual-review',{severity:'warning',category:'unresolved',wireId:wire.id,componentIds:[charger[0]!,hub.id],message:`Battery-fed charger branch on unfused ${hub.name || hub.id} requires protection coordination review. Charger output current does not establish cable fault protection.`,suggestion:'Verify a protective device in every battery-fed path against this cable rating and the equipment specifications. A Lynx Power In contains no branch fuses; do not assume the battery main fuse protects every smaller cable.'});
-  }
+  issues.push(...protectionIssues(input, analysis, input.options));
   const seenIssues = new Set<string>();
   const enriched = issues.map(issue => {
     const ruleId = (issue as ReviewIssue).ruleId ?? `legacy.${issue.category}.${electricalFingerprint(issue.message.replace(/\d+(\.\d+)?/g, '#').replace(/"[^"]*"/g, '#'))}`;

@@ -3,7 +3,7 @@ import type {
   ChatCompletionCreateParamsNonStreaming, ChatCompletionCreateParamsStreaming,
 } from "openai/resources/chat/completions";
 import { APIConnectionError, APIUserAbortError } from "openai";
-import { clientForModel, hasKeyForModel } from "./model-client";
+import { clientForModel, hasKeyForModel, modelRequestProfile } from "./model-client";
 import { inferProvider } from "./providers";
 import { describeAIError, setErrorMessage } from "./errors";
 import { redactSecrets } from "./key-vault";
@@ -152,7 +152,14 @@ export class AISession {
   }
 
   private body(body: ChatCompletionCreateParamsNonStreaming | ChatCompletionCreateParamsStreaming) {
-    if (!this.usedFallback) return { ...body, model: this.model, ...(body.stream ? { stream_options: { include_usage: true } } : {}) };
+    if (!this.usedFallback) {
+      const profile = modelRequestProfile(this.model);
+      return {
+        ...body, model: this.model,
+        ...(profile.reasoningEffort ? { reasoning_effort: profile.reasoningEffort } : {}),
+        ...(body.stream ? { stream_options: { include_usage: true } } : {}),
+      };
+    }
     // The backup only gets the time the primary left, so think briefly. This
     // also makes it a real second chance when it is the same model as the
     // primary. It can see images, so the iteration picture is kept.
