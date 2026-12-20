@@ -3,7 +3,7 @@ import { panelOperatingValue } from './pv-analysis';
 import { buildDesignReview } from './design-review';
 import { electricalFingerprint, ratedContinuousWatts, converterRatio } from './electrical-analysis';
 
-export const AI_POLICY_VERSION = '2026-12-10.1';
+export const AI_POLICY_VERSION = '2026-12-20.1';
 export type AIBlockerKind = 'missing-equipment' | 'missing-specification' | 'unsupported-analysis' | 'repairable-wiring' | 'layout' | 'manual-requirement';
 export interface AIBlocker { kind: AIBlockerKind; message: string; componentIds: string[]; wireId?: string; field?: string; suggestedType?: string }
 
@@ -52,7 +52,7 @@ export function wirePreflight(components: any[], requirements?: DesignRequiremen
     if (component.type === 'blue-smart-charger' && !positive(p.acInputAmps)) blockers.push({ kind: 'missing-specification', componentIds: [component.id], field: 'acInputAmps', message: `Set the rated AC input current for ${component.name ?? component.id} in Properties → Charger Specifications before AI Wire. Use the charger nameplate or datasheet; its DC output amps are not its AC input amps.` });
     let field: string | undefined;
     if (['dc-load', 'ac-load'].includes(component.type) && !positive(p.watts ?? p.power) && !positive(p.amps)) field = 'watts';
-    if (component.type === 'mppt' && !positive(p.maxCurrent)) field = 'maxCurrent';
+    if (component.type === 'mppt' && !positive(p.maxCurrent ?? p.amps)) field = 'maxCurrent';
     if (['inverter', 'multiplus', 'quattro', 'phoenix-inverter'].includes(component.type) && !components.some(c => c.type === 'ac-load') && !positive(p.dcInputAmps) && !positive(p.dcInputWatts) && !ratedContinuousWatts(component)) field = 'dcInputAmps';
     if (field) blockers.push({ kind: 'missing-specification', message: field === 'dcInputAmps' ? `Add the intended AC loads, or set the VA rating or DC input sizing current for ${component.name ?? component.id} in Properties, so its cables can be sized.` : `Set ${field} for ${component.name ?? component.id} in Properties before AI Wire.`, componentIds: [component.id], field });
   }
@@ -109,10 +109,13 @@ export function candidateDecision(candidate: any, minScore = 70) {
   ));
   if (safetyRepairs.length) return {stop:false,reason:'repairable-issues',continuationReasons:safetyRepairs.map((i: any)=>i.message)};
   if (blockedRating || fixedBlockers.length) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
-  const repairable = issues.filter(isRepairableAIIssue);
+  // AI Wire cannot add the missing fuse; say so instead of redrawing the wires.
+  const needsFuse = (i: any) => fixedCanvas && i.ruleId === 'protection.charger-branch';
+  const repairable = issues.filter((i: any) => isRepairableAIIssue(i) && !needsFuse(i));
   const manualIds = new Set((candidate.requirements?.equipment ?? []).filter(isManualEquipmentRequirement).map((e:any)=>e.id));
   const unmet = (candidate.requirementCheck?.issues ?? []).filter((i:any)=>!manualIds.has(i.ruleId));
   if (repairable.length || unmet.length) return { stop: false, reason: 'repairable-issues', continuationReasons: [...repairable.map((i: any) => i.message), ...unmet.map((i: any) => i.message)] };
+  if (issues.some(needsFuse)) return { stop: true, reason: 'fixed-equipment-needs-review', continuationReasons: [] };
   const unresolved = issues.filter((i: any) => i.category === 'unresolved');
   if (unresolved.length || issues.some((i: any) => i.severity === 'error' && i.category !== 'layout')) return { stop: true, reason: 'unsupported-calculations', continuationReasons: [] };
   // Layout and prose requirements do not justify repeated electrical regeneration.

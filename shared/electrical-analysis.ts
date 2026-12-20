@@ -6,7 +6,7 @@ import type { WireCalculation } from './schema';
 import { analyzePVCircuits, panelOperatingValue } from './pv-analysis';
 import { solveResistorNetwork, type Resistor } from './dc-network';
 
-export const ELECTRICAL_ENGINE_VERSION = '1.8.2';
+export const ELECTRICAL_ENGINE_VERSION = '1.9.0';
 export interface AnalysisComponent { id: string; type: string; name?: string; properties?: Record<string, any> }
 export interface AnalysisWire {
   id: string; fromComponentId: string; toComponentId: string;
@@ -23,6 +23,8 @@ export interface WireAnalysis extends ElectricalValue {
   selectedGaugeAmpacityA?: number; selectedGaugeVoltageDropPercent?: number; issues: string[];
   /** Problems only at an inverter's full rated output, not with the loads drawn - shown as warnings. */
   ratedOutputWarnings?: string[];
+  /** Problems with the circuit that do not stop it being calculated. */
+  warnings?: string[];
 }
 export interface AnalysisResult {
   engineVersion: string; fingerprint: string;
@@ -39,9 +41,21 @@ const inverters = new Set(['inverter', 'multiplus', 'quattro', 'phoenix-inverter
 // source is selected.
 const dcPass = new Set(['busbar-positive', 'busbar-negative', 'dc-panel', 'fuse', 'dc-breaker', 'switch', 'smartshunt', 'lynx-class-t-power-in', 'lynx-distributor', 'lynx-power-in', 'lynx-shunt', 'lynx-smart-bms', 'battery-protect']);
 const acPass = new Set(['ac-panel', 'ac-breaker', 'transfer-switch']);
+/** DC current passes straight through this part. */
+export const conductsDC = (c: AnalysisComponent): boolean => dcPass.has(c.type);
 // Monitoring and balancing devices draw milliamps to a few watts.
 const CERBO_TYPICAL_WATTS = 3; // Cerbo GX datasheet, without display/accessories
-const negligibleDraw = new Set(['battery-balancer']);
+const negligibleDraw = new Set(['battery-balancer', 'bmv']);
+/**
+ * A user-defined part with one DC connection. Whether it uses or supplies power
+ * is not declared (an air conditioner and a DC generator look the same), so its
+ * declared current is checked both as a load and as a charger.
+ */
+const isCustomDC = (c: AnalysisComponent): boolean => {
+  if (c.type !== 'custom') return false;
+  const of = (type: string) => (c.properties?.terminals ?? []).filter((t: any) => t?.type === type).length;
+  return of('positive') === 1 && of('negative') === 1;
+};
 const chargerTypes = ['mppt', 'blue-smart-charger', 'orion-dc-dc', 'alternator'];
 /** DC-DC input and output nominal voltages: "48/12" in the model name, else declared. */
 export const converterRatio = (c: AnalysisComponent): { inV: number; outV: number } | undefined => {
@@ -91,7 +105,7 @@ export function electricalFingerprint(value: unknown): string {
   return `electrical-${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
 
-function terminalDomain(component: AnalysisComponent, terminal: string | undefined): Domain | undefined {
+export function terminalDomain(component: AnalysisComponent, terminal: string | undefined): Domain | undefined {
   // The canvas and saved designs use `negative` for SmartShunt BATT-,
   // while the device definition uses `battery-minus`. Both are the same
   // conducting terminal; VE.Direct must stay outside the power path.
@@ -103,7 +117,11 @@ function terminalDomain(component: AnalysisComponent, terminal: string | undefin
   if (component.type === 'busbar-negative' && /^neg-[1-6]$/.test(terminal ?? '')) return 'negative';
   if (component.type === 'ac-load' && terminal === 'hot') return 'hot';
   if (component.type === 'quattro' && /^ac-in-[12]-(hot|neutral|ground)$/.test(terminal ?? '')) return terminal!.endsWith('ground') ? 'ground' : terminal!.endsWith('neutral') ? 'neutral' : 'hot';
-  if (component.type === 'custom' && component.properties?.terminals?.some((t: any) => t.id === terminal && t.type === 'data')) return 'data';
+  if (component.type === 'custom') {
+    const type = component.properties?.terminals?.find((t: any) => t?.id === terminal)?.type;
+    if (type === 'data' || type === 'ground') return type;
+    return isCustomDC(component) && (type === 'positive' || type === 'negative') ? type : undefined;
+  }
   if (component.type === 'bmv' && terminal === 'data') return 'data';
   const definition = DEVICE_DEFINITIONS[component.type === 'quattro' ? 'multiplus' : component.type]?.terminals.find(t => t.id === terminal);
   if (!definition) return undefined;
@@ -276,6 +294,9 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
   const chargerInput = (c: AnalysisComponent): ElectricalValue => {
     const p = c.properties ?? {}, label = c.name || c.id;
     if (!positive(p.acInputAmps)) return unresolved(`Set the rated AC input current for "${label}" in Charger Specifications. Its DC charge current cannot be used as AC input current.`);
+    // A charger cannot draw several times the power it delivers: 220 typed as amps is the mains voltage.
+    const output = Number(p.amps ?? p.maxCurrent) * Number(p.voltage ?? input.systemVoltage);
+    if (output > 0 && p.acInputAmps * getACVoltage(c) > output * 4) return unresolved(`Set the AC input current for "${label}" again: ${p.acInputAmps}A at ${getACVoltage(c)}V is far more power than the ${Math.round(output)}W it delivers.`);
     return known(p.acInputAmps, getACVoltage(c), 'declared charger maximum AC input current');
   };
   /**
@@ -334,7 +355,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       for (const c of batteryList) unitOf.set(c.id, root(c.id));
     }
     // Loads and chargers: [component, + node, - node, kind].
-    type Device = { c: AnalysisComponent; p: string; n: string; kind: 'load' | 'charge' | 'both'; allocation?: string };
+    type Device = { c: AnalysisComponent; p: string; n: string; kind: 'load' | 'charge' | 'both' | 'either'; allocation?: string };
     const devices: Device[] = [];
     const poison = new Map<string, string>();
     for (const c of input.components) {
@@ -348,6 +369,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
         if (!touched.has(p) && !touched.has(n)) continue;
         const kind = c.type === 'orion-dc-dc' ? (g === 'input' ? 'both' : 'charge')
           : chargerTypes.includes(c.type) ? 'charge'
+          : isCustomDC(c) ? 'either'
           : c.type === 'dc-load' || inverters.has(c.type) || c.type === 'cerbo' || c.type === 'cyrix-ct' || negligibleDraw.has(c.type) ? 'load' : undefined;
         if (!kind) { poison.set(find(Array.from(touched)[0]), `This circuit includes "${c.name || c.id}" (${c.type}), whose electrical behavior is not supported.`); continue; }
         devices.push({ c, p, n, kind });
@@ -358,7 +380,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       for (const terminal of ['out-1-positive','out-2-positive','out-3-positive']) {
         const p = `${c.id}|positive|${terminal}`;
         if (!(adjacency.get(c.id) ?? []).some(w=>(w.fromComponentId===c.id?w.fromTerminal:w.toTerminal)===terminal)) continue;
-        if (!source) { poison.set(find(p), 'Argo FET requires one declared non-converter charging source on input-positive, with no battery or load on that input. DC-DC converter-fed isolators need manual review.'); continue; }
+        if (!source) { poison.set(find(p), 'Argo FET requires one declared non-converter charging source on input-positive, with no battery or load on that input. An isolator fed by a DC-DC converter cannot be calculated yet.'); continue; }
         devices.push({c:source,p,n:`${source.id}|negative|`,kind:'charge',allocation:c.id});
       }
     }
@@ -373,6 +395,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     }
     const wireOhms = (id: string, unknownOhms: number) => {
       const w = input.wires.find(x => x.id === id)!;
+      if (isLynxBusbarLink(w, input.components)) return 1e-5; // bolted copper bars, whatever gauge the drawing says
       return conductorResistanceOhms(w.gauge, w.length) ?? unknownOhms;
     };
     const wireResistors = (unknownOhms: number): Resistor[] => Array.from(wireEnds).map(([id, [a, b]]) => ({ id, a, b, ohms: Math.max(wireOhms(id, unknownOhms), 1e-6) }));
@@ -399,9 +422,9 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       if (d.allocation && Math.abs(value.voltageV! - local) > 0.5) { poison.set(find(d.p), 'Argo FET does not convert voltage; its charging source and output batteries must have matching nominal voltages.'); continue; }
       const amps = value.currentA!;
       if (d.allocation) { allocations.set(d.allocation, [...(allocations.get(d.allocation) ?? []), {p:d.p,n:d.n,amps}]); continue; }
-      const scenarios: Array<'load' | 'charge'> = d.kind === 'both' ? ['load', 'charge'] : [d.kind];
+      const scenarios: Array<'load' | 'charge'> = d.kind === 'both' || d.kind === 'either' ? ['load', 'charge'] : [d.kind];
       for (const s of scenarios) {
-        const m = injections[s], sign = d.kind === 'charge' ? 1 : -1;
+        const m = injections[s], sign = d.kind === 'charge' || (d.kind === 'either' && s === 'charge') ? 1 : -1;
         m.set(d.p, (m.get(d.p) ?? 0) + sign * amps);
         m.set(d.n, (m.get(d.n) ?? 0) - sign * amps);
       }
@@ -409,7 +432,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     let chargeCases = [injections.charge];
     for (const choices of Array.from(allocations.values())) {
       if (chargeCases.length * choices.length > 32) {
-        for (const device of devices.filter(d => d.allocation)) poison.set(find(device.p), 'More than 32 isolated charging allocations require manual review.');
+        for (const device of devices.filter(d => d.allocation)) poison.set(find(device.p), 'More than 32 isolated charging allocations is beyond what can be calculated.');
         chargeCases = [injections.charge];
         break;
       }
@@ -560,7 +583,8 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       } else if (load.type === 'blue-smart-charger') {
         const value = chargerInput(load); if (value.status !== 'known') return value;
         if (!getSupportedACVoltages(c).includes(value.voltageV!)) return unresolved('Connected charger AC voltage is incompatible with inverter output voltage.');
-        return unresolved(`Inverter-fed charger "${load.name || load.id}" needs AC input power or power factor to calculate inverter DC demand.`, true);
+        // Real power never exceeds volts x amps, so this bounds the demand without a power factor.
+        watts += value.currentA! * value.voltageV!; count++;
       } else if (!acPass.has(load.type) && id !== c.id) return unresolved('Unsupported device or multiple sources on inverter AC output.', true);
     }
     if (!count) return unresolved(input.components.some(c => c.type === 'ac-load') ? 'No connected AC load demand found.' : 'Declare the intended AC load watts or amps; no AC load components are present. An AC distribution panel is not a load.');
@@ -592,7 +616,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       return inverterDemand === 'rated' && ratedValue && drawnValue.status === 'known' && ratedValue.currentA! > drawnValue.currentA! ? ratedValue : drawnValue;
     }
     if (c.type === 'blue-smart-charger') return positive(p.amps ?? p.maxCurrent) ? known(p.amps ?? p.maxCurrent, p.voltage ?? dcV, 'manufacturer maximum DC charge current') : unresolved(`Set the DC charge current for "${c.name || c.id}".`);
-    if (c.type === 'mppt') return positive(p.maxCurrent) && positive(dcV) ? known(p.maxCurrent, dcV, 'manufacturer maximum DC output current') : unresolved('Set MPPT maximum DC output current.');
+    if (c.type === 'mppt') return positive(p.maxCurrent ?? p.amps) && positive(dcV) ? known(p.maxCurrent ?? p.amps, dcV, 'manufacturer maximum DC output current') : unresolved('Set MPPT maximum DC output current.');
     if (c.type === 'alternator') return positive(p.amps ?? p.maxCurrent) ? known(p.amps ?? p.maxCurrent, p.voltage ?? dcV, 'declared alternator output current') : unresolved(`Set the output current for "${c.name || c.id}".`);
     if (['gx-touch','tank-sender'].includes(c.type)) return known(0, 0, 'Accessory interface, not a separate DC supply', ['Display power is included in the connected Cerbo supply budget; resistive senders are signal circuits.']);
     if (c.type === 'cyrix-ct') {
@@ -603,7 +627,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     }
     if (c.type === 'argofet') {
       const source=splitterSource(c);
-      if (!source) return unresolved('Argo FET requires one declared non-converter charging source on input-positive, with no battery or load on that input. DC-DC converter-fed isolators need manual review.',true);
+      if (!source) return unresolved('Argo FET requires one declared non-converter charging source on input-positive, with no battery or load on that input. An isolator fed by a DC-DC converter cannot be calculated yet.',true);
       if (!positive(p.amps ?? p.maxCurrent)) return unresolved('Set Argo FET continuous current rating (amps).');
       const current=demand(source,dcV);
       return current.status === 'known' ? {...current,source:'Argo FET: full charging-source output checked at each isolated output'} : current;
@@ -615,6 +639,13 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     }
     if (negligibleDraw.has(c.type)) return known(0, dcV, 'negligible monitoring/balancing draw');
     if (c.type === 'orion-dc-dc') return positive(p.amps ?? p.maxCurrent) && positive(p.outputVoltage ?? p.voltage ?? dcV) ? known(p.amps ?? p.maxCurrent, p.outputVoltage ?? p.voltage ?? dcV, 'declared DC-DC maximum output current') : unresolved('Set DC-DC output amps and voltage.');
+    if (isCustomDC(c)) {
+      const volts = positive(p.voltage) ? p.voltage : dcV;
+      const amps = Math.max(0, ...[p.current, p.amps, p.maxCurrent].filter(finite), finite(p.watts) ? p.watts / volts : 0);
+      return amps > 0 ? known(amps, volts, 'declared custom part current', [`"${c.name || c.id}" is a custom part; its declared current was checked both as a load and as a charger.`])
+        : unresolved(`Set the watts or amps for "${c.name || c.id}" in Properties so its cables can be sized.`);
+    }
+    if (c.type === 'custom') return unresolved(`"${c.name || c.id}" is a custom part with no description of how power passes through it, so its circuit cannot be calculated.`, true);
     if (c.type === 'battery' || dcPass.has(c.type) || acPass.has(c.type) || c.type === 'shore-power') return unresolved('Current depends on the connected circuit, not a component rating.');
     return unresolved(`Electrical analysis is not available for "${c.name || c.id}" (${c.type}).`, true);
   };
@@ -625,11 +656,16 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       const component = components.get(id);
       return component && !DEVICE_DEFINITIONS[component.type === 'quattro' ? 'multiplus' : component.type] && !['bmv'].includes(component.type);
     });
-    let value: ElectricalValue = unresolved(unsupportedTerminalModel ? 'Unsupported component terminal model; review this circuit manually.' : 'Missing or incompatible terminals.', unsupportedTerminalModel);
+    let value: ElectricalValue = unresolved(unsupportedTerminalModel ? 'This wire ends at a custom part with no description of how power passes through it, so its current cannot be calculated.' : 'Missing or incompatible terminals.', unsupportedTerminalModel);
     let scenario: WireAnalysis['scenario'];
     if ([w.fromComponentId,w.toComponentId].some(id=>components.get(id)?.type==='cyrix-ct' && (w.fromComponentId===id?w.fromTerminal:w.toTerminal)==='ground') && domain==='negative') { value=result.components[[w.fromComponentId,w.toComponentId].find(id=>components.get(id)?.type==='cyrix-ct')!]; scenario='load'; }
     else if (pvWires.has(w.id)) { value = pvWires.get(w.id)!; scenario = 'charge'; }
     else if (domain === 'ground') { value = known(0, 0, 'normal protective ground', ['Ground fault current and protective conductor sizing require separate checks.']); scenario = 'normal-ground'; }
+    // A custom ground block: bonding battery negative to it carries no normal current.
+    else if (!domain && [w.fromComponentId, w.toComponentId].some(id => components.get(id)?.type === 'custom') &&
+      [[w.fromComponentId, w.fromTerminal], [w.toComponentId, w.toTerminal]].map(([id, t]) => components.has(id!) ? terminalDomain(components.get(id!)!, t) : undefined).sort().join('/') === 'ground/negative') {
+      value = known(0, 0, 'negative-to-ground bond', ['Ground fault current and protective conductor sizing require separate checks.']); scenario = 'normal-ground';
+    }
     else if (domain === 'data') value = unresolved('Data cables are not sized as power conductors.', true);
     else if (domain?.startsWith('pv')) value = unresolved('Connect a complete PV array to MPPT PV+ and PV- and set panel power and Vmp.');
     else if (domain) {
@@ -665,6 +701,10 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
               if (v.status !== 'known' && ac && c.type === 'blue-smart-charger') { unratedCharger = v; continue; }
               if (v.status !== 'known') { error = v; continue; }
               voltages.add(v.voltageV!); if (isLoad) load += v.currentA!; else charge += v.currentA!;
+            } else if (!ac && isCustomDC(c)) {
+              const v = result.components[id];
+              if (v.status !== 'known') { error = v; continue; }
+              voltages.add(v.voltageV!); load += v.currentA!; charge += v.currentA!;
             } else if (!(ac ? acPass.has(c.type) : isDCPass(c))) error = unresolved(`This wire connects to "${c.name || c.id}" (${c.type}), whose electrical behavior is not supported. Review that component's power connections.`, true);
           }
           return { load, charge, sources, voltages, error: error ?? voltageError, voltageError, unratedCharger, acInputOnly, sourceRatingA, split };
@@ -733,7 +773,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       if (solved?.value.status === 'known' || (solved && TOPOLOGY_REASONS.some(r => value.reason?.startsWith(r)))) { value = solved.value; scenario = solved.scenario; }
     }
     if (value.status === 'known' && (w.conductorMaterial ?? options.conductorMaterial) === 'aluminum' && scenario !== 'normal-ground') value = unresolved('Only copper conductor sizing tables are available; aluminum sizing is unsupported.', true);
-    const analysis: WireAnalysis = { ...value, wireId: w.id, selectedGauge: w.gauge, scenario, issues: [...(pvWires.get(w.id)?.issues ?? [])] };
+    const analysis: WireAnalysis = { ...value, wireId: w.id, selectedGauge: w.gauge, scenario, warnings: pvWires.get(w.id)?.warnings, issues: [...(pvWires.get(w.id)?.issues ?? [])] };
     if (value.status === 'known') for (const id of [w.fromComponentId,w.toComponentId]) {
       const device=components.get(id)!;
       if (!['argofet','cyrix-ct'].includes(device.type) || (device.type==='cyrix-ct' && (w.fromComponentId===id?w.fromTerminal:w.toTerminal)==='ground')) continue;
@@ -760,8 +800,9 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
       }
     }
     if (isLynxBusbarLink(w,input.components)) {
-      analysis.status='unsupported';analysis.reason='Bolted Lynx busbar link: cable sizing does not apply. Verify module ratings and assembly compatibility against the manufacturer manual.';
-      analysis.source='Lynx busbar';analysis.issues=[];delete analysis.calculation;delete analysis.selectedGauge;
+      // Bolted bars, not a cable: the current is checked against the module ratings
+      // (protection-analysis.ts). If it is unknown, the reason stays.
+      analysis.source='Lynx busbar';analysis.issues=[];analysis.warnings=undefined;delete analysis.calculation;delete analysis.selectedGauge;
       delete analysis.selectedGaugeAmpacityA;delete analysis.selectedGaugeVoltageDropPercent;
     }
     result.wires[w.id] = analysis;
@@ -772,7 +813,7 @@ function analyzeCore(input: { components: AnalysisComponent[]; wires: AnalysisWi
     const current = contactCurrents.get(device.id);
     const mainWires = (adjacency.get(device.id) ?? []).filter(w => domains.get(w.id) === 'positive');
     if (current === undefined && mainWires.length) {
-      result.components[device.id] = unresolved('Cyrix contact current is unresolved for this supply network. Verify its continuous rating manually; no supported battery-backed solution is available.', true);
+      result.components[device.id] = unresolved('Cyrix contact current is unresolved for this supply network. No battery-backed path through it was found.', true);
       continue;
     }
     if (!(rating > 0) || current === undefined || current <= rating) continue;

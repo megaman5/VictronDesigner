@@ -62,6 +62,9 @@ export interface ModelRequestProfile {
  */
 const MODEL_REQUEST_PROFILES: Record<string, ModelRequestProfile> = {
   "meta/muse-ember-1.1": { reasoningEffort: "medium" },
+  // Benchmarked 2026-12-20, 4 passes x2: low scored 81 in ~22s at ~$0.06 a
+  // design; the default scored 80-84 in ~60s at ~$0.13.
+  "gemini-4-hydrogen": { reasoningEffort: "low" },
   // At its default effort Helium ran out of output on split-240v. Benchmarked
   // 2026-12-20, 4 passes x2: low scored 82 (10/10 finished, ~19s, ~$0.06 each),
   // medium 83 (~32s, ~$0.09).

@@ -3173,13 +3173,14 @@ export class DesignValidator {
           suggestion: `Consider larger inverter for safety margin or reduce peak loads.`,
         });
       }
-    } else if (totalACLoads > 0 && inverters.length === 0) {
+    } else if (totalACLoads > 0 && inverters.length === 0 && !this.components.some(c => c.type === "shore-power")) {
+      // Shore power runs AC loads without an inverter.
       this.issues.push({
         severity: "error",
         category: "electrical",
         message: `AC loads (${totalACLoads}W) present but no inverter found`,
         componentIds: this.components.filter(c => c.type === "ac-load").map(c => c.id),
-        suggestion: `Add an inverter to power AC loads.`,
+        suggestion: `Add an inverter or shore power to run the AC loads.`,
       });
     }
 

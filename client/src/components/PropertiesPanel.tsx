@@ -16,6 +16,7 @@ import { findBatteryBanks, getBankForBattery } from "@shared/battery-bank";
 import { formatWireGauge, formatWireLength, feetToDisplayLength, displayLengthToFeet, lengthUnitLabel, type LengthUnit } from "@/lib/wire-calculator";
 import { mpptHasLoadOutput } from "@/lib/terminal-config";
 import { FUSE_TYPES, getFuseType, smallestRatingFor, suggestFuseType, DC_BREAKER_RATINGS, AC_BREAKER_RATINGS, type FuseType } from "@shared/protection-devices";
+import { lynxSlotRating } from "@shared/protection-analysis";
 import { AC_OUTPUT_OPTIONS, getInverterACVoltage, type ACOutputConfig } from "@shared/ac-voltage";
 import { SaveFeedback } from "@/components/SaveFeedback";
 
@@ -2320,9 +2321,22 @@ export function PropertiesPanel({ selectedComponent, selectedWire, wireCalculati
                 )}
 
                 {['lynx-distributor','lynx-class-t-power-in'].includes(selectedComponent.type) && <div className="space-y-2">
-                  <Label htmlFor="lynx-fuse-rating">Installed fuse rating (each used slot)</Label>
+                  <Label htmlFor="lynx-fuse-rating">Fuse rating for all slots (A)</Label>
                   <Input id="lynx-fuse-rating" type="number" min="1" value={selectedComponent.properties?.fuseRating ?? ''} onChange={e=>onUpdateComponent?.(selectedComponent.id,{properties:{...selectedComponent.properties,fuseRating:Number(e.target.value)}})} />
-                  <p className="text-sm text-muted-foreground">{selectedComponent.type==='lynx-class-t-power-in'?'Two Class-T holders; use 225, 250, 300, 350 or 400A fuses.':'Four MEGA fuse holders.'} Fuses are separate items. This common rating applies to every used slot; verify each circuit against the manufacturer manual. Join adjacent modules through their busbar terminals.</p>
+                  <div className="grid grid-cols-4 gap-2">
+                    {(selectedComponent.type==='lynx-class-t-power-in'?[1,2]:[1,2,3,4]).map(n=>{
+                      const slot=`fuse-${n}`;
+                      return <div key={slot} className="space-y-1">
+                        <Label htmlFor={`lynx-${slot}`} className="text-xs">F{n} (A)</Label>
+                        <Input id={`lynx-${slot}`} type="number" min="1" placeholder={String(lynxSlotRating(selectedComponent,slot).amps ?? '')} value={selectedComponent.properties?.fuseRatings?.[slot] ?? ''} onChange={e=>{
+                          const {[slot]:_removed,...others}=selectedComponent.properties?.fuseRatings ?? {};
+                          const amps=Number(e.target.value);
+                          onUpdateComponent?.(selectedComponent.id,{properties:{...selectedComponent.properties,fuseRatings:amps>0?{...others,[slot]:amps}:others}});
+                        }} />
+                      </div>;
+                    })}
+                  </div>
+                  <p className="text-sm text-muted-foreground">{selectedComponent.type==='lynx-class-t-power-in'?'Two Class-T holders; use 225, 250, 300, 350 or 400A fuses.':'Four MEGA fuse holders.'} Fuses are separate items. Leave a slot empty to use the rating above. The design review works out the right fuse for each slot from its cable and current. Join adjacent modules through their busbar terminals.</p>
                 </div>}
                 {selectedComponent.type==='gx-touch' && <div className="space-y-2"><Label htmlFor="gx-display-model">Display model</Label><Select value={selectedComponent.properties?.model==='GX Touch 70' || /GX Touch 70/i.test(selectedComponent.name)?'GX Touch 70':'GX Touch 50'} onValueChange={model=>onUpdateComponent?.(selectedComponent.id,{name:`${model} Display`,properties:{...selectedComponent.properties,model}})}><SelectTrigger id="gx-display-model"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="GX Touch 50">GX Touch 50 — 5 inch</SelectItem><SelectItem value="GX Touch 70">GX Touch 70 — 7 inch</SelectItem></SelectContent></Select></div>}
                 {['gx-touch', 'tank-sender'].includes(selectedComponent.type) && <p className="text-sm text-muted-foreground">{selectedComponent.type === 'gx-touch' ? 'Connect both HDMI and USB power to the Cerbo GX. Select the display model above.' : 'Two-wire resistive sender only. Connect signal and return to the same Cerbo tank input pair; verify resistance range and calibration in the manufacturer manual.'}</p>}

@@ -695,8 +695,8 @@ Benchmarks behind the first mix (4 passes, 2 repeats, p50 time, cost per design)
 
 | model (thinking) | full designs | time | cost | AI Wire |
 |---|---|---|---|---|
-| gemini-4-hydrogen (default, main) | 80-84 | ~60s | $0.13 | 91.0 |
-| gemini-4-hydrogen (low) | 81.1 | 22s | $0.057 | 91.0 |
+| gemini-4-hydrogen (default) | 80-84 | ~60s | $0.13 | 91.0 |
+| gemini-4-hydrogen (low, main since Dec 20) | 81.1 | 22s | $0.057 | 91.0 |
 | gemini-4-helium (low) | 82.2 | 19s | $0.055 | 92.3 |
 | gemini-4-helium (medium) | 83.4 | 32s | $0.089 | 92.3 |
 | qwen/qwen4-35b-a3b (medium) | 83.9 | 29s | $0.003 | 92.3 |
@@ -705,6 +705,30 @@ Benchmarks behind the first mix (4 passes, 2 repeats, p50 time, cost per design)
 | openai/gpt-6-luna (default) | 58.8 | 59s | $0.006 | 85.4 |
 | deepseek-v4.1-flash-1214 (medium) | 79.9, 9/10 finished | 105s | $0.02 | 88.8 |
 | x-ai/grok-4.7 (low) | 3/10 finished | 180s | - | 92.1 |
+
+**"Manual review" notes replaced by calculations** (Dec 20, engine 1.9.0) - the
+checker gave up on 177 of 254 real AI designs (Nov 29 - Dec 20), which also made
+most AI Wire runs log as failed. Now 72, mostly unfinished circuits or values
+only the user has. `shared/protection-analysis.ts`:
+
+- **Lynx slots**: fuse >= slot current and <= what the cable allows (next
+  standard size, max 150% of ampacity). Per-slot `properties.fuseRatings`
+  (`{"fuse-1": 60}`), else read from the name, else shared `fuseRating`. A wrong
+  *shared* rating is a warning naming the right fuse; a wrong per-slot one is an
+  error. The shopping list uses the calculated sizes.
+- **Charger branches** (`protection.charger-branch`, error): every path from a
+  charger's output cable to a battery needs a fuse that protects that cable. AI
+  Wire cannot add one, so it stops with `fixed-equipment-needs-review`.
+- **Now calculated**: BMV (no draw), bolted Lynx links (current vs module
+  rating), MPPT with only `amps`, inverter-fed chargers (volts x amps bound),
+  mismatched PV panels/strings, custom parts with one +/- pair and declared
+  watts/amps (checked as load *and* charger).
+- AC loads on shore power no longer report "no inverter found".
+
+Errors on that corpus went 126 -> 284: mostly charger cables behind a 200-400A main
+fuse. New error types were sampled by hand. Benchmarked: Hydrogen core-designs
+81.1 (was 80.4/84.0), pass rate 70% (was 20-30%); Ember ai-regressions 91.6.
+Not done: AI lookup of what an undescribed custom part is (~8 of 254 designs).
 
 **AI repairs send edits, not whole designs** (Oct 26) - after the first pass,
 the AI replies with an edit list (add/remove/move/update a part or wire,
