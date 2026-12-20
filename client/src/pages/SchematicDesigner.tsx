@@ -1,7 +1,7 @@
 import { isLayoutOnlyRequest, tidyComponentLayout } from "@/lib/tidy-layout";
 import { aiResultNotice } from "@/lib/ai-result-notice";
 import { wirePreflight, type AIBlocker } from "@shared/ai-policy";
-import { useCloudAutosave, readDraft, readDraftAsync, autosaveFingerprint } from "@/hooks/use-cloud-autosave";
+import { useCloudAutosave, readDraft, readDraftAsync, canRestoreDraft, autosaveFingerprint } from "@/hooks/use-cloud-autosave";
 import { useDesignValidation } from "@/hooks/use-design-validation";
 import { useDesignDocument } from "@/hooks/use-design-document";
 import { loadDesignDocument, type DesignDocument } from "@shared/design-document";
@@ -438,7 +438,7 @@ export default function SchematicDesigner() {
           const userData = await response.json();
           const draft=await readDraftAsync(userData.id);
           setUser(userData);
-          if(draft && draft.metadata?.cloudOwnerId === userData.id && recoveryDocumentRef.current.components.length === 0 && recoveryDocumentRef.current.wires.length === 0 && !currentSchematicId && !localStorage.getItem("pendingAuthDiagramState") && !localStorage.getItem("loadedFeedbackState")) {
+          if(canRestoreDraft(draft, userData.id) && recoveryDocumentRef.current.components.length === 0 && recoveryDocumentRef.current.wires.length === 0 && !currentSchematicId && !localStorage.getItem("pendingAuthDiagramState") && !localStorage.getItem("loadedFeedbackState")) {
             try { replaceDocument(draft); } catch { toast({title:"Draft could not be restored",description:"The original remains on this device.",variant:"destructive"}); }
           }
 

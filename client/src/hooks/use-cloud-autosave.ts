@@ -14,6 +14,19 @@ export async function readDraftAsync(userId?:string|null,projectId?:string|null)
   try { return await readLargeDraft(draftKey(userId,project)) ?? readDraft(userId,project); }
   catch { return readDraft(userId,project); }
 }
+/** Drafts are stored per user, so one with no owner is that user's own never-saved design. */
+export function canRestoreDraft(draft:any,userId:string):boolean {
+  return Boolean(draft) && (!draft.metadata?.cloudOwnerId || draft.metadata.cloudOwnerId === userId);
+}
+/** Once the account has the design, the signed-out copy is stale: left alone, it would win after a refresh. */
+function emptyAnonymousDraft() {
+  try {
+    if(!readDraft()?.components?.length) return;
+    sessionStorage.setItem("draftProject:anonymous","untitled");
+    // Emptied, not removed: with no draft at all the page falls back to an even older autosave.
+    localStorage.setItem(draftKey(),JSON.stringify({document:{components:[],wires:[],systemVoltage:12},savedAt:new Date().toISOString()}));
+  } catch { /* The stale copy stays. */ }
+}
 export function autosaveFingerprint(document:DesignDocument) {
   return documentFingerprint({...document,metadata:{...document.metadata,cloudVersion:undefined,cloudSavedFingerprint:undefined}});
 }
@@ -36,8 +49,8 @@ export function useCloudAutosave({document,userId,onSaved,paused=false}:{documen
       const key=draftKey(userId,document.metadata.id);
       try { sessionStorage.setItem(`draftProject:${userId ?? "anonymous"}`,document.metadata.id ?? "untitled"); } catch { /* Recovery still uses its scoped key. */ }
       let smallSaved=false;
-      try {localStorage.setItem(key,JSON.stringify({document,savedAt:new Date().toISOString()}));smallSaved=true;}catch { /* IndexedDB supports larger designs. */ }
-      writeLargeDraft(key,document).then(()=>setLocalFailed(false)).catch(()=>{setLocalFailed(!smallSaved);});
+      try {localStorage.setItem(key,JSON.stringify({document,savedAt:new Date().toISOString()}));smallSaved=true;if(userId)emptyAnonymousDraft();}catch { /* IndexedDB supports larger designs. */ }
+      writeLargeDraft(key,document).then(()=>{setLocalFailed(false);if(userId)emptyAnonymousDraft();}).catch(()=>{setLocalFailed(!smallSaved);});
     };
     timeout=setTimeout(saveLocal,200);window.addEventListener("beforeunload",saveLocal);
     return ()=>{clearTimeout(timeout);window.removeEventListener("beforeunload",saveLocal);};
