@@ -238,17 +238,17 @@ export class AISession {
         streaming = true;
         // Keep the watchdog alive through consumption, resetting on actual
         // provider chunks (including reasoning), rather than SSE heartbeats.
-        return (async function* () {
+        return (async function* (this: AISession) {
           try {
             for await (const chunk of result) {
               touch();
               yield chunk;
             }
             // The SDK ends an aborted stream quietly instead of throwing.
-            if (idle.signal.aborted) throw new APIUserAbortError();
+            if (this.signal?.aborted || idle.signal.aborted) throw new APIUserAbortError();
           } catch (error) { throw classifyError(error); }
           finally { stopTimers(); attempt.durationMs = Date.now() - started; }
-        })();
+        }).call(this);
       }
       attempt.finishReason = result.choices?.[0]?.finish_reason; attempt.servedModel = result.model;
       return result;

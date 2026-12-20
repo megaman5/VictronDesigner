@@ -53,7 +53,9 @@ export function ModelMixCard({ initialMix, mainModels }: ModelMixCardProps) {
   const [mix, setMix] = useState<ModelMix>(initialMix);
   const [saving, setSaving] = useState(false);
   const comparison = useQuery<{ models: TrialSummary[]; since: Partial<Record<Task, string>> }>({
-    queryKey: [COMPARISON_URL],
+    // A new main model restarts the comparison on the server, so load it again.
+    queryKey: [COMPARISON_URL, mainModels.design, mainModels.wire],
+    refetchOnMount: "always",
     queryFn: async () => {
       const response = await fetch(COMPARISON_URL);
       if (!response.ok) throw new Error("Could not load the comparison");

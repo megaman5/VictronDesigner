@@ -141,7 +141,8 @@ describe("summarizeTrials", () => {
     expect(result.find(r => r.task === "wire")).toMatchObject({ model: main, requests: 1, passed: 1 });
   });
   it("ignores requests from before the current mix", () => {
-    const rows = [row({ createdAt: new Date("2026-12-10") }), row(), row({ action: "wire-components", createdAt: new Date("2026-12-10") })];
+    const startedBefore = row({ createdAt: new Date("2026-12-15T00:00:05Z"), durationMs: 10_000 });
+    const rows = [row({ createdAt: new Date("2026-12-10") }), startedBefore, row(), row({ action: "wire-components", createdAt: new Date("2026-12-10") })];
     expect(summarizeTrials(rows, { design: "2026-12-15T00:00:00Z" }).map(r => [r.task, r.requests])).toEqual([["design", 1], ["wire", 1]]);
   });
 });

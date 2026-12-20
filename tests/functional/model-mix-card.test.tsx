@@ -10,11 +10,13 @@ it("saves an edited mix and shows how each model did", async () => {
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
     new Response(JSON.stringify(init?.method === "PUT" ? { modelMix: JSON.parse(String(init.body)) } : { models: [row], since: { design: "2026-12-20T12:00:00Z" } })));
   vi.stubGlobal("fetch", fetchMock);
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ModelMixCard initialMix={{ design: [{ model: "gemini-4-helium", percent: 20 }], wire: [{ model: "meta/muse-ember-1.1", percent: 10 }] }} mainModels={{ design: "gemini-4-hydrogen", wire: "meta/muse-ember-1.1" }} />
-    </QueryClientProvider>,
+  const client = new QueryClient();
+  const card = (designMain: string) => (
+    <QueryClientProvider client={client}>
+      <ModelMixCard initialMix={{ design: [{ model: "gemini-4-helium", percent: 20 }], wire: [{ model: "meta/muse-ember-1.1", percent: 10 }] }} mainModels={{ design: designMain, wire: "meta/muse-ember-1.1" }} />
+    </QueryClientProvider>
   );
+  const { rerender } = render(card("gemini-4-hydrogen"));
   expect(screen.getByText("Main: gemini-4-hydrogen (80%)")).toBeInTheDocument();
   expect(await screen.findByText("75%")).toBeInTheDocument();
   expect(screen.getByText("likely 41–93%")).toBeInTheDocument();
@@ -28,4 +30,9 @@ it("saves an edited mix and shows how each model did", async () => {
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/admin/settings/model-mix", expect.objectContaining({
     method: "PUT", body: JSON.stringify({ design: [{ model: "gemini-4-helium", percent: 30 }], wire: [{ model: "meta/muse-ember-1.1", percent: 10 }] }),
   })));
+
+  const loads = () => fetchMock.mock.calls.filter(([url]) => url.includes("model-comparison")).length;
+  await waitFor(() => expect(loads()).toBe(2));
+  rerender(card("gemini-4-neon"));
+  await waitFor(() => expect(loads()).toBe(3));
 });

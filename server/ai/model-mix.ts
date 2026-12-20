@@ -142,7 +142,8 @@ export function summarizeTrials(rows: TrialRow[], since: ModelMix["since"] = {})
   for (const row of rows) {
     const task: MixTask = row.action === "wire-components" ? "wire" : "design";
     const start = since[task];
-    if (start && row.createdAt < new Date(start)) continue;
+    // Rows are dated when the request ends; what counts is when it began.
+    if (start && row.createdAt.getTime() - row.durationMs < Date.parse(start)) continue;
     const key = `${task}|${row.aiRouting.primaryModel}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
