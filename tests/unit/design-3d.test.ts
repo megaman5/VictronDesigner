@@ -36,6 +36,10 @@ describe('3D design projection', () => {
     expect(layout.bounds.minY).toBeLessThan(-30);
     expect(layout.parts[0].width).toBe(420);
   });
+  it('trims the board to the design instead of starting at the canvas corner', () => {
+    const at = (x: number, y: number) => ({ id: `${x}`, type: 'custom', name: 'Part', x, y, properties: { width: 300, height: 200, terminals: [] } });
+    expect(build3DLayout([at(900, 700), at(1500, 1000)], [], DEFAULT_WIRE_ROUTING_OPTIONS).bounds).toEqual({ minX: 850, minY: 650, maxX: 1850, maxY: 1250 });
+  });
   it('handles empty designs', () => {
     const layout = build3DLayout([], [], DEFAULT_WIRE_ROUTING_OPTIONS);
     expect(layout.parts).toEqual([]);
@@ -139,4 +143,22 @@ it('keeps busbar slots stable when connected equipment has the same horizontal p
   const wires: Wire[] = ['a','b'].map((id,i)=>({...wire,id,fromComponentId:'bus',toComponentId:id,fromTerminal:`pos-${i+1}`,toTerminal:'positive'}));
   expect(buildSchematicRoutes(schematicRoutingParts(parts),wires,DEFAULT_WIRE_ROUTING_OPTIONS))
     .toEqual(buildSchematicRoutes(schematicRoutingParts(parts),[...wires].reverse(),DEFAULT_WIRE_ROUTING_OPTIONS));
+});
+
+import { closestCamera } from '@/lib/design-3d';
+
+describe('3D fit', () => {
+  it('moves as close as it can while every point stays inside the view', () => {
+    // A tilted board: the near edge is closer to the camera than the far one.
+    const points = [[-800, 300, -200], [800, 300, -200], [-800, -300, 200], [800, -300, 200]].map(([right, up, toward]) => ({ right, up, toward }));
+    for (const limits of [{ left: 0.7, right: 0.7, top: 0.3, bottom: 0.35 }, { left: 0.2, right: 0.2, top: 0.3, bottom: 0.35 }]) {
+      const view = closestCamera(points, limits);
+      const seen = points.map(p => ({ x: (p.right - view.right) / (view.distance - p.toward), y: (p.up - view.up) / (view.distance - p.toward) }));
+      const used = [Math.max(...seen.map(p => p.x)) / limits.right, -Math.min(...seen.map(p => p.x)) / limits.left,
+        Math.max(...seen.map(p => p.y)) / limits.top, -Math.min(...seen.map(p => p.y)) / limits.bottom];
+      used.forEach(share => expect(share).toBeLessThanOrEqual(1 + 1e-9));
+      // One direction is filled edge to edge, so there is no closer view.
+      expect(Math.max(Math.min(used[0], used[1]), Math.min(used[2], used[3]))).toBeCloseTo(1, 9);
+    }
+  });
 });

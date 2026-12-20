@@ -12,9 +12,11 @@ import type { WireRoutingOptions } from '@/lib/wire-routing';
 import { snapToGrid } from '@/lib/wire-routing';
 import { getFuseType } from '@shared/protection-devices';
 import { deviceDetails, fuseNameplate } from '@/lib/device-3d-details';
-import { build3DLayout } from '@/lib/design-3d';
+import { build3DLayout, closestCamera } from '@/lib/design-3d';
 
 interface Props {
+  /** Change this number when a whole design arrives, to bring all of it into view. */
+  fitRequest?: number;
   components: SchematicComponent[];
   wires: Wire[];
   routingOptions: WireRoutingOptions;
@@ -92,7 +94,7 @@ function labelTexture(component: SchematicComponent, color: string) {
 }
 
 export default function Design3DView({ components, wires, routingOptions, onComponentSelect, onWireSelect, onBack, onReady, onComponentMove, selectedComponentId, selectedWireId,
-  showWireLabels = true, wireGaugeFormat = 'awg', lengthUnit = 'ft', viewMode = 'standard', wireCalculations = {},
+  showWireLabels = true, wireGaugeFormat = 'awg', lengthUnit = 'ft', viewMode = 'standard', wireCalculations = {}, fitRequest = 0,
 }: Props) {
   const { theme } = useTheme();
   const dark = theme === 'dark';
@@ -100,7 +102,9 @@ export default function Design3DView({ components, wires, routingOptions, onComp
   const actions = useRef<{ fit: (top?: boolean) => void; rotate: (angle: number) => void; zoom: (factor: number) => void; refreshLabels: () => void; refreshSelection: () => void }>();
   const callbacks = useRef({ onComponentSelect, onWireSelect, onComponentMove, onReady });
   callbacks.current = { onComponentSelect, onWireSelect, onComponentMove, onReady };
-  const cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3 }>();
+  // Edits keep the camera where it is; a whole new design gets a fresh fit.
+  const cameraState = useRef<{ position: THREE.Vector3; target: THREE.Vector3; fitRequest: number }>();
+  const latestFitRequest = useRef(fitRequest); latestFitRequest.current = fitRequest;
   const display = useRef({ showWireLabels, wireGaugeFormat, lengthUnit, viewMode, wireCalculations });
   display.current = { showWireLabels, wireGaugeFormat, lengthUnit, viewMode, wireCalculations };
   const [editing, setEditing] = useState(false);
@@ -119,6 +123,7 @@ export default function Design3DView({ components, wires, routingOptions, onComp
     catch { setError('3D is unavailable in this browser. You can continue editing in 2D.'); callbacks.current.onReady?.(); return; }
     setError('');
     const layout = build3DLayout(components, wires, routingOptions);
+    const drawnFitRequest = latestFitRequest.current;
     setOmitted(layout.omittedWires);
     const scene = new THREE.Scene(); scene.background = new THREE.Color(dark ? '#0a1322' : '#edf0f3');
     const camera = new THREE.PerspectiveCamera(42, 1, 1, 100000);
@@ -151,8 +156,8 @@ export default function Design3DView({ components, wires, routingOptions, onComp
     floor.receiveShadow = true; floor.position.copy(center); floor.position.z = -8; scene.add(floor);
     const gridPoints: number[] = [];
     const spacing = Math.max(40, Math.ceil(Math.max(width, height) / 100 / 20) * 20);
-    for (let x = minX; x <= maxX; x += spacing) gridPoints.push(x, -minY, -2, x, -maxY, -2);
-    for (let y = minY; y <= maxY; y += spacing) gridPoints.push(minX, -y, -2, maxX, -y, -2);
+    for (let x = Math.ceil(minX / spacing) * spacing; x <= maxX; x += spacing) gridPoints.push(x, -minY, -2, x, -maxY, -2);
+    for (let y = Math.ceil(minY / spacing) * spacing; y <= maxY; y += spacing) gridPoints.push(minX, -y, -2, maxX, -y, -2);
     const gridGeometry = new THREE.BufferGeometry();
     gridGeometry.setAttribute('position', new THREE.Float32BufferAttribute(gridPoints, 3));
     scene.add(new THREE.LineSegments(gridGeometry, new THREE.LineBasicMaterial({ color: dark ? '#ddc09a' : '#805e34', transparent: true, opacity: dark ? 0.09 : 0.12 })));
@@ -302,21 +307,25 @@ export default function Design3DView({ components, wires, routingOptions, onComp
         if (!announcedReady) { announcedReady = true; callbacks.current.onReady?.(); } });
     };
     const fit = (top = false) => {
-      const vFov = THREE.MathUtils.degToRad(camera.fov);
-      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
       const direction = (top ? new THREE.Vector3(0, -0.001, 1)
         : new THREE.Vector3(0, -0.50, 0.86)).normalize();
       const right = camera.up.clone().cross(direction).normalize();
       const up = direction.clone().cross(right).normalize();
-      let distance = 100;
-      for (const x of [minX, maxX]) for (const y of [-minY, -maxY]) for (const z of [0, Math.max(80, ...layout.paths.flatMap(p => p.points.map(v => v.z + p.radius)))]) {
-        const corner = new THREE.Vector3(x, y, z).sub(center);
-        distance = Math.max(distance,
-          Math.abs(corner.dot(right)) / Math.tan(hFov / 2) + corner.dot(direction),
-          Math.abs(corner.dot(up)) / Math.tan(vFov / 2) + corner.dot(direction));
-      }
-      controls.target.copy(center);
-      camera.position.copy(center).addScaledVector(direction, distance * 1.18);
+      const corners = (x1: number, x2: number, y1: number, y2: number, z: number) => [[x1, y1], [x1, y2], [x2, y1], [x2, y2]].map(([x, y]) => new THREE.Vector3(x, -y, z));
+      const points = [
+        ...corners(minX, maxX, minY, maxY, 0),
+        ...layout.parts.flatMap(p => corners(p.component.x, p.component.x + p.width, p.component.y, p.component.y + p.height, p.depth)),
+        ...layout.paths.flatMap(p => p.points.map(v => new THREE.Vector3(v.x, -v.y, v.z + p.radius))),
+      ].map(p => p.sub(center)).map(p => ({ right: p.dot(right), up: p.dot(up), toward: p.dot(direction) }));
+      // Keep clear of the toolbar above and the hint below, but never by more than a fifth of a small view.
+      const tall = element.clientHeight || 1, wide = element.clientWidth || 1;
+      const vTan = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), hTan = vTan * camera.aspect;
+      const keep = (pixels: number, size: number) => 1 - 2 * Math.min(pixels, size / 5) / size;
+      const side = hTan * keep(20, wide);
+      const view = closestCamera(points, { left: side, right: side, top: vTan * keep(90, tall), bottom: vTan * keep(56, tall) });
+      camera.position.copy(center).addScaledVector(direction, view.distance).addScaledVector(right, view.right).addScaledVector(up, view.up);
+      // Orbit around the spot on the board the camera looks at.
+      controls.target.copy(camera.position).addScaledVector(direction, -camera.position.z / direction.z);
       controls.update(); render();
     };
     actions.current = { fit, refreshSelection: () => { highlight(); render(); }, refreshLabels: () => { rebuildLabels(); render(); }, rotate: angle => {
@@ -332,7 +341,7 @@ export default function Design3DView({ components, wires, routingOptions, onComp
       renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
       if (initial) {
         initial = false;
-        if (cameraState.current) { camera.position.copy(cameraState.current.position); controls.target.copy(cameraState.current.target); controls.update(); }
+        if (cameraState.current?.fitRequest === drawnFitRequest) { camera.position.copy(cameraState.current.position); controls.target.copy(cameraState.current.target); controls.update(); }
         else fit();
       } else fit();
       render();
@@ -407,7 +416,7 @@ export default function Design3DView({ components, wires, routingOptions, onComp
       renderer.domElement.removeEventListener('pointercancel', cancel);
       renderer.domElement.removeEventListener('lostpointercapture', cancel);
       disposed = true; cancelAnimationFrame(frame);
-      cameraState.current = { position: camera.position.clone(), target: controls.target.clone() };
+      cameraState.current = { position: camera.position.clone(), target: controls.target.clone(), fitRequest: drawnFitRequest };
       observer.disconnect(); controls.dispose(); actions.current = undefined;
       renderer.domElement.removeEventListener('webglcontextlost', contextLost);
       renderer.domElement.removeEventListener('pointerdown', down, true); renderer.domElement.removeEventListener('pointerup', up);

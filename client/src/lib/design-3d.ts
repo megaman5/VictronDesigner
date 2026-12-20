@@ -38,6 +38,46 @@ export function cableRoutesConflict(a: Point[], b: Point[], clearance: number) {
   return false;
 }
 
+/** The board reaches just past the parts and cables, wherever the design sits on the canvas. */
+function boardBounds(
+  parts: Array<{ component: SchematicComponent; width: number; height: number }>,
+  paths: Array<{ points: Point[]; radius: number }>,
+) {
+  const margin = 50;
+  const xs = [...parts.flatMap(p => [p.component.x, p.component.x + p.width]), ...paths.flatMap(p => p.points.flatMap(v => [v.x - p.radius, v.x + p.radius]))];
+  const ys = [...parts.flatMap(p => [p.component.y, p.component.y + p.height]), ...paths.flatMap(p => p.points.flatMap(v => [v.y - p.radius, v.y + p.radius]))];
+  const range = (values: number[], smallest: number) => {
+    if (!values.length) return [0, smallest];
+    const low = Math.min(...values) - margin, high = Math.max(...values) + margin;
+    const extra = Math.max(0, smallest - (high - low)) / 2;
+    return [low - extra, high + extra];
+  };
+  const [minX, maxX] = range(xs, 400), [minY, maxY] = range(ys, 300);
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Closest camera that keeps every point inside the view. Points are measured
+ * along the camera's own right and up axes, and `toward` the camera. The limits
+ * are the tangents of the view angle on each side, so a side can be kept clear
+ * for a toolbar. Returns the distance and how far to slide right and up.
+ */
+export function closestCamera(
+  points: Array<{ right: number; up: number; toward: number }>,
+  limits: { left: number; right: number; top: number; bottom: number },
+) {
+  const reach = (value: (p: typeof points[number]) => number) => points.reduce((most, p) => Math.max(most, value(p)), -Infinity);
+  const right = reach(p => p.right + limits.right * p.toward), left = reach(p => -p.right + limits.left * p.toward);
+  const top = reach(p => p.up + limits.top * p.toward), bottom = reach(p => -p.up + limits.bottom * p.toward);
+  const distance = Math.max((right + left) / (limits.right + limits.left), (top + bottom) / (limits.top + limits.bottom));
+  // Spare room on the looser axis is split evenly between its two sides.
+  return {
+    distance,
+    right: ((right - limits.right * distance) - (left - limits.left * distance)) / 2,
+    up: ((top - limits.top * distance) - (bottom - limits.bottom * distance)) / 2,
+  };
+}
+
 export function build3DLayout(components: SchematicComponent[], wires: Wire[], options: WireRoutingOptions) {
   const parts = components.map(component => {
     const dimensions = getComponentDimensions(component.type, component.properties);
@@ -49,10 +89,6 @@ export function build3DLayout(components: SchematicComponent[], wires: Wire[], o
     };
   });
   const byId = new Map(parts.map(part => [part.component.id, part]));
-  const minX = Math.min(0, ...parts.map(p => p.component.x - 60));
-  const minY = Math.min(0, ...parts.map(p => p.component.y - 60));
-  const maxX = Math.max(400, ...parts.map(p => p.component.x + p.width + 60));
-  const maxY = Math.max(300, ...parts.map(p => p.component.y + p.height + 60));
   const assigned: Array<{ points: Point[]; level: number; radius: number }> = [];
   const step = Math.max(8, ...wires.map(w => cableRadius(w.gauge) * 2 + 5));
   const baseHeight = Math.max(...parts.map(p => p.depth), 30) + 18;
@@ -74,5 +110,5 @@ export function build3DLayout(components: SchematicComponent[], wires: Wire[], o
       { ...end, z: to.depth + 5 },
     ] };
   });
-  return { parts, paths, bounds: { minX, minY, maxX, maxY }, omittedWires: wires.length - paths.length };
+  return { parts, paths, bounds: boardBounds(parts, paths), omittedWires: wires.length - paths.length };
 }

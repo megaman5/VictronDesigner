@@ -1,6 +1,6 @@
 import { isLynxBusbarLink } from '@shared/lynx-connections';
 import { buildSchematicRoutes, schematicRoutingParts, type RoutePreview } from '@/lib/schematic-routing';
-import { useState, useRef, useMemo, useEffect } from "react";
+import { useState, useRef, useMemo, useEffect, useLayoutEffect } from "react";
 import { Grid3X3, ZoomIn, ZoomOut, Spline, Sliders, Eraser, Scan } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -57,6 +57,8 @@ interface SchematicCanvasProps {
   wireRoutingOptions?: WireRoutingOptions;
   onWireRoutingOptionsChange?: (options: WireRoutingOptions) => void;
   showWireRoutingSelector?: boolean;
+  /** Change this number when a whole design arrives, to bring all of it into view. */
+  fitRequest?: number;
 }
 
 export function SchematicCanvas({
@@ -90,6 +92,7 @@ export function SchematicCanvas({
   wireRoutingOptions = DEFAULT_WIRE_ROUTING_OPTIONS,
   onWireRoutingOptionsChange,
   showWireRoutingSelector = false,
+  fitRequest = 0,
 }: SchematicCanvasProps) {
   const { toast } = useToast();
   const [showGrid, setShowGrid] = useState(true);
@@ -200,15 +203,28 @@ export function SchematicCanvas({
 
   const logicalWidth=Math.max(canvasBounds.maxX,viewport.width/(zoom/100),100);
   const logicalHeight=Math.max(canvasBounds.maxY,viewport.height/(zoom/100),100);
-  const fitDiagram = () => {
+  const [scrollTarget, setScrollTarget] = useState<{ left: number; top: number } | null>(null);
+  // Scroll once the new zoom is in the page; before that the old size limits how far it can go.
+  useLayoutEffect(() => {
+    if (scrollTarget) canvasRef.current?.scrollTo(scrollTarget);
+  }, [scrollTarget]);
+  const fitDiagram = (maxZoom: number) => {
     const canvas=canvasRef.current;
     if (!canvas || !components.length) return;
-    const nextZoom=Math.max(1,Math.min(200,Math.floor(100*Math.min(
+    const nextZoom=Math.max(1,Math.min(maxZoom,Math.floor(100*Math.min(
       canvas.clientWidth/(canvasBounds.maxX-Math.max(0,canvasBounds.minX-40)),
       canvas.clientHeight/(canvasBounds.maxY-Math.max(0,canvasBounds.minY-40))))));
     setZoom(nextZoom);
-    requestAnimationFrame(()=>canvas.scrollTo({left:Math.max(0,canvasBounds.minX-40)*nextZoom/100,top:Math.max(0,canvasBounds.minY-40)*nextZoom/100}));
+    setScrollTarget({left:Math.max(0,canvasBounds.minX-40)*nextZoom/100,top:Math.max(0,canvasBounds.minY-40)*nextZoom/100});
   };
+  // Fit a design when it arrives, never while it is being edited. Small designs
+  // stay at 100% instead of being blown up.
+  const fittedRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (fittedRequest.current === fitRequest || !viewport.width || !viewport.height) return;
+    fittedRequest.current = fitRequest;
+    fitDiagram(100);
+  }, [fitRequest, viewport]);
 
   // Calculate terminal usage for distributing wires
   // Auto-arrange bus bar connections to minimize wire crossings. Bus bars are a
@@ -994,11 +1010,12 @@ export function SchematicCanvas({
           <Grid3X3 className="h-4 w-4" />
         </Button>
 
+        {/* Steps land on multiples of 25, so 100% is always reachable after Fit. */}
         <div className="flex items-center gap-1">
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setZoom(Math.max(Math.min(25, zoom), zoom - 25))}
+            onClick={() => setZoom(Math.max(25, Math.ceil(zoom / 25) * 25 - 25))}
             disabled={zoom <= 25}
             data-testid="button-zoom-out"
           >
@@ -1010,7 +1027,7 @@ export function SchematicCanvas({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setZoom(Math.min(200, zoom + 25))}
+            onClick={() => setZoom(Math.min(200, Math.floor(zoom / 25) * 25 + 25))}
             disabled={zoom >= 200}
             data-testid="button-zoom-in"
           >
@@ -1018,7 +1035,7 @@ export function SchematicCanvas({
           </Button>
         </div>
 
-        <Button variant="outline" size="sm" onClick={fitDiagram} disabled={!components.length}
+        <Button variant="outline" size="sm" onClick={() => fitDiagram(200)} disabled={!components.length}
           title="Fit diagram to view" data-testid="button-fit-canvas">
           <Scan className="h-4 w-4 mr-1" /> Fit
         </Button>
