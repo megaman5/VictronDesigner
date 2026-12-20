@@ -147,6 +147,82 @@ export interface Obstacle {
   height: number;
 }
 
+interface Connector {
+  point: { x: number; y: number };
+  orientation?: TerminalOrientation;
+  lane: number;
+  grid: { x: number; y: number };
+}
+
+/**
+ * Join a grid route to its two off-grid ends without a sideways step beside
+ * them: the first and last runs of the route slide onto the terminal's own line
+ * (at most half a grid step), so the difference is absorbed by the next bend.
+ */
+function joinToTerminals(
+  route: Array<{ x: number; y: number }>, from: Connector, to: Connector,
+): Array<{ x: number; y: number }> {
+  const points = route.map(p => ({ ...p }));
+  // Both stubs can end on the same grid point, leaving no run to slide. Each
+  // still leaves its terminal the way that terminal faces.
+  if (points.length < 2) {
+    const stub = ({ point, orientation, grid }: Connector) =>
+      orientation === 'top' || orientation === 'bottom' ? { x: point.x, y: grid.y } : { x: grid.x, y: point.y };
+    const a = stub(from), b = stub(to);
+    // Stubs already on one line join directly; a detour via the grid point
+    // would poke out and back.
+    const corner = a.x === b.x || a.y === b.y ? [] : [from.grid];
+    return [from.point, a, ...corner, b, to.point];
+  }
+
+  const align = (run: Array<{ x: number; y: number }>, end: Connector) => {
+    const { point, orientation, lane } = end;
+    const across: 'x' | 'y' = run[0].x === run[1].x ? 'x' : 'y';
+    const exit = orientation === 'top' || orientation === 'bottom' ? 'x'
+      : orientation ? 'y' : across;
+    // The route turns as soon as it leaves the stub: only the corner moves.
+    if (across !== exit) {
+      run[0][exit] = point[exit];
+      return { lead: [point], count: 0, across, target: 0 };
+    }
+    const line = run[0][across];
+    let count = 1;
+    while (count < run.length && run[count][across] === line) count++;
+    const target = point[across] + (orientation ? lane : 0);
+    // A waypoint has no stub, so its run must also stop exactly on it.
+    if (!orientation) run[0][across === 'x' ? 'y' : 'x'] = point[across === 'x' ? 'y' : 'x'];
+    // Wires sharing a terminal still fan out into their own lanes.
+    const lead = orientation && lane
+      ? [point, across === 'x' ? { x: point.x, y: run[0].y } : { x: run[0].x, y: point.y }]
+      : [point];
+    return { lead, count, across, target };
+  };
+
+  const reversed = [...points].reverse();
+  const head = align(points, from);
+  const tail = align(reversed, to);
+  const slide = (run: typeof points, side: typeof head, count = side.count) => {
+    for (let i = 0; i < count; i++) run[i][side.across] = side.target;
+  };
+
+  // One straight run between two ends that do not line up: step over in the
+  // middle of it, well away from both terminals.
+  if (head.count === points.length && tail.count === points.length && head.target !== tail.target) {
+    const along = head.across === 'x' ? 'y' : 'x';
+    const a = points[0], b = points[points.length - 1];
+    const middle = snapToGrid((a[along] + b[along]) / 2);
+    const corner = (across: number) => (head.across === 'x'
+      ? { x: across, y: middle } : { x: middle, y: across });
+    return [...head.lead, { ...a, [head.across]: head.target }, corner(head.target),
+      corner(tail.target), { ...b, [tail.across]: tail.target }, ...tail.lead.reverse()];
+  }
+
+  slide(points, head);
+  // `reversed` shares its point objects with `points`.
+  slide(reversed, tail);
+  return [...head.lead, ...points, ...tail.lead.reverse()];
+}
+
 /**
  * Calculate route using A* algorithm
  */
@@ -169,26 +245,22 @@ export function calculateRoute(
         ? Math.floor(point.x / GRID_SIZE) * GRID_SIZE - GRID_SIZE
         : Math.ceil(point.x / GRID_SIZE) * GRID_SIZE + GRID_SIZE;
       grid.y += lane;
-      return [point, { x: grid.x, y: point.y }, grid];
-    }
-    if (orientation === 'top' || orientation === 'bottom') {
+    } else if (orientation === 'top' || orientation === 'bottom') {
       grid.y = orientation === 'top'
         ? Math.floor(point.y / GRID_SIZE) * GRID_SIZE - GRID_SIZE
         : Math.ceil(point.y / GRID_SIZE) * GRID_SIZE + GRID_SIZE;
       grid.x += lane;
-      return [point, { x: point.x, y: grid.y }, grid];
     }
-    return [point, { x: grid.x, y: point.y }, grid];
+    return { point, orientation, lane, grid };
   };
   const from = connector(start, startOrientation, laneOffsets.start);
   const to = connector(end, endOrientation, laneOffsets.end);
-  const a = from[from.length - 1], b = to[to.length - 1];
   const interior = routingOptions.style === 'straight' ? null : calculateGridRoute(
-    a.x, a.y, b.x, b.y, obstacles, gridWidth, gridHeight,
+    from.grid.x, from.grid.y, to.grid.x, to.grid.y, obstacles, gridWidth, gridHeight,
     occupiedNodes, startOrientation, endOrientation, routingOptions,
   );
   const points = interior
-    ? [...from, ...interior.pathPoints, ...to.reverse()]
+    ? joinToTerminals(interior.pathPoints, from, to)
     : [start, end];
   const pathPoints: typeof points = [];
   for (const point of points) {
