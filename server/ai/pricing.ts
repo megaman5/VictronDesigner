@@ -123,7 +123,9 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   "x-ai/grok-4.7": { inputPerMTok: 2, outputPerMTok: 6 },
   "anthropic/claude-sonnet-5.5": { inputPerMTok: 2, outputPerMTok: 10 },
   // Anthropic charges 5x once a prompt passes 100k tokens.
-  "anthropic/claude-haiku-5.5": { inputPerMTok: 0.1, outputPerMTok: 0.5, longContext: { thresholdTokens: 100_000, inputMultiplier: 5, outputMultiplier: 5 } },
+  // Prompts over 100k tokens cost 5x, but ours stay far below that. Not modelled,
+  // because the multiplier is applied to a whole request's passes added together.
+  "anthropic/claude-haiku-5.5": { inputPerMTok: 0.1, outputPerMTok: 0.5 },
   // Google's pricing page, checked 2026-12-20: doubles on 2027-01-01. A getter
   // so a server that is already running picks up the change on the day.
   get "gemini-3.8-flash"() {

@@ -254,7 +254,7 @@ class ObservabilityStorage {
   async getTrialRows(days: number): Promise<TrialRow[]> {
     const routing = sql`${aiLogs.response}->'_debug'->'aiRouting'`;
     const rows = await db.select({
-      action: aiLogs.action, userId: aiLogs.userId, success: aiLogs.success,
+      createdAt: aiLogs.createdAt, action: aiLogs.action, userId: aiLogs.userId, success: aiLogs.success,
       errorMessage: aiLogs.errorMessage, qualityScore: aiLogs.qualityScore,
       durationMs: aiLogs.durationMs, costUsd: aiLogs.costUsd,
       stopReason: sql<string | null>`${aiLogs.response}->>'stopReason'`,

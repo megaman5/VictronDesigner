@@ -2,7 +2,7 @@ import { z } from "zod";
 import { aiRequestOutcome } from "../../shared/ai-request-outcome";
 import { hasKeyForModel } from "./model-client";
 import { isPriced } from "./pricing";
-import { modelSupportsVision } from "./schematic-image";
+import { inferProvider } from "./providers";
 
 /**
  * Shares real requests between the main model and a few trial models, so they
@@ -15,7 +15,10 @@ import { modelSupportsVision } from "./schematic-image";
 export type MixTask = "design" | "wire";
 export type MixArm = "main" | "trial";
 export interface MixEntry { model: string; percent: number }
-export type ModelMix = Record<MixTask, MixEntry[]>;
+export type ModelMix = Record<MixTask, MixEntry[]> & {
+  /** When each task's mix last changed (ISO); only later requests are compared. */
+  since?: Partial<Record<MixTask, string>>;
+};
 
 /** The main model always keeps at least this share, as the yardstick. */
 const MAIN_MIN_PERCENT = 20;
@@ -25,11 +28,14 @@ const entries = z.array(z.object({
   percent: z.number().int("Use whole percentages").min(1, "Each share must be at least 1%"),
 }));
 const mixSchema = z.object({ design: entries, wire: entries });
+const storedMixSchema = mixSchema.extend({
+  since: z.object({ design: z.string().optional(), wire: z.string().optional() }).optional(),
+});
 
 export function parseStoredMix(value: string | null): ModelMix {
   if (value) {
     try {
-      return mixSchema.parse(JSON.parse(value));
+      return storedMixSchema.parse(JSON.parse(value));
     } catch (error) {
       console.error("[model-mix] Ignoring an unreadable ai_model_mix setting:", error);
     }
@@ -51,17 +57,32 @@ export function validateMix(input: unknown): { mix: ModelMix } | { error: string
       // Spending caps count an unpriced request as unknown, so it would be free
       // to the user's allowance but not to us.
       if (!isPriced(model)) return { error: `${model} has no price yet. Add it to server/ai/pricing.ts first` };
+      if (!model.includes("/") && !["openai", "gemini"].includes(inferProvider(model))) {
+        return { error: `${model} needs its vendor in front, like anthropic/${model}` };
+      }
       if (!hasKeyForModel(model)) return { error: `No API key is set up for ${model}` };
     }
   }
   return { mix: parsed.data };
 }
 
+/**
+ * Restarts a task's comparison when its mix changes: a model added later would
+ * otherwise be judged against weeks of requests it never had a chance at.
+ * Turning a mix off keeps the date, so its results stay readable.
+ */
+export function withStartDates(next: ModelMix, previous: ModelMix, now = new Date()): ModelMix {
+  const since = { ...previous.since };
+  for (const task of ["design", "wire"] as const) {
+    if (next[task].length && JSON.stringify(next[task]) !== JSON.stringify(previous[task])) since[task] = now.toISOString();
+  }
+  return { design: next.design, wire: next.wire, since };
+}
+
 export function pickModel(
-  list: MixEntry[], main: string, needsVision = false, random: () => number = Math.random,
+  list: MixEntry[], main: string, random: () => number = Math.random,
 ): { model: string; arm?: MixArm } {
-  const usable = list.filter(entry => entry.model !== main && isPriced(entry.model)
-    && hasKeyForModel(entry.model) && (!needsVision || modelSupportsVision(entry.model)));
+  const usable = list.filter(entry => entry.model !== main && isPriced(entry.model) && hasKeyForModel(entry.model));
   if (!usable.length) return { model: main };
   let roll = random() * 100;
   for (const entry of usable) {
@@ -72,6 +93,7 @@ export function pickModel(
 }
 
 export interface TrialRow {
+  createdAt: Date;
   action: string;
   userId: string | null;
   success: boolean;
@@ -113,10 +135,13 @@ function percentile(values: number[], p: number): number | null {
 }
 
 /** Credits each request to the model it was assigned, whoever ended up answering. */
-export function summarizeTrials(rows: TrialRow[]): TrialSummary[] {
+export function summarizeTrials(rows: TrialRow[], since: ModelMix["since"] = {}): TrialSummary[] {
   const groups = new Map<string, TrialRow[]>();
   for (const row of rows) {
-    const key = `${row.action === "wire-components" ? "wire" : "design"}|${row.aiRouting.primaryModel}`;
+    const task: MixTask = row.action === "wire-components" ? "wire" : "design";
+    const start = since[task];
+    if (start && row.createdAt < new Date(start)) continue;
+    const key = `${task}|${row.aiRouting.primaryModel}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
   const outcome = (row: TrialRow) => aiRequestOutcome({

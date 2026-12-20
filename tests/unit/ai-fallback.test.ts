@@ -304,7 +304,7 @@ describe("AI fallback routing", () => {
     const result = collect(await session.create({ ...body, stream: true }));
     await vi.advanceTimersByTimeAsync(190_000 - AI_FALLBACK_MIN_MS);
     expect((await result)[0]).toEqual(chunk('{"ok":true}'));
-    expect(session.metadata.aiRouting.primaryFailure).toBe("AI provider sent no response data for 130 seconds.");
+    expect(session.metadata.aiRouting.primaryFailure).toBe("AI provider sent no response data for 129 seconds.");
   });
   it("keeps the full idle limit on early passes", async () => {
     vi.useFakeTimers();

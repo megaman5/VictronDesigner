@@ -5,8 +5,8 @@ vi.mock("../../server/ai/model-client", async importOriginal => ({
   ...await importOriginal<typeof import("../../server/ai/model-client")>(),
   clientForModel: () => ({ chat: { completions: { create } } }),
 }));
-import { parseStoredMix, pickModel, summarizeTrials, validateMix, type TrialRow } from "../../server/ai/model-mix";
-import { AISession, AI_FALLBACK_MODEL } from "../../server/ai/fallback";
+import { parseStoredMix, pickModel, summarizeTrials, validateMix, withStartDates, type TrialRow } from "../../server/ai/model-mix";
+import { AISession, AI_FALLBACK_MIN_MS, AI_FALLBACK_MODEL } from "../../server/ai/fallback";
 import { lookupPrice } from "../../server/ai/pricing";
 
 const main = "gemini-4-hydrogen";
@@ -20,7 +20,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
 describe("pickModel", () => {
   it("gives each model its share and the main model the rest", () => {
-    const at = (roll: number) => pickModel(list, main, false, () => roll);
+    const at = (roll: number) => pickModel(list, main, () => roll);
     expect(at(0)).toEqual({ model: "gemini-4-helium", arm: "trial" });
     expect(at(0.199)).toEqual({ model: "gemini-4-helium", arm: "trial" });
     expect(at(0.2)).toEqual({ model: "qwen/qwen4-35b-a3b", arm: "trial" });
@@ -28,9 +28,9 @@ describe("pickModel", () => {
   });
   it("never marks requests as part of a trial when no trial model can run", () => {
     expect(pickModel([], main)).toEqual({ model: main });
-    expect(pickModel([{ model: main, percent: 50 }], main, false, () => 0)).toEqual({ model: main });
+    expect(pickModel([{ model: main, percent: 50 }], main, () => 0)).toEqual({ model: main });
     vi.stubEnv("OPENROUTER_API_KEY", "");
-    expect(pickModel([list[1]], main, false, () => 0)).toEqual({ model: main });
+    expect(pickModel([list[1]], main, () => 0)).toEqual({ model: main });
   });
 });
 
@@ -40,6 +40,7 @@ describe("validateMix", () => {
     expect(validateMix({ design: list, wire: [] })).toEqual({ mix: { design: list, wire: [] } });
     expect(error([{ model: "made-up/model", percent: 10 }])).toMatch(/no price/);
     expect(error([{ model: "gpt-5.4", percent: 10 }])).toMatch(/No API key/);
+    expect(error([{ model: "claude-sonnet-5", percent: 10 }])).toMatch(/needs its vendor/);
     expect(error([{ model: "gemini-4-helium", percent: 81 }])).toMatch(/at most 80%/);
     expect(error([list[0], list[0]])).toMatch(/twice/);
     expect(error([{ model: "gemini-4-helium", percent: 0 }])).toMatch(/at least 1%/);
@@ -69,9 +70,40 @@ describe("a trial model that refuses the request", () => {
   });
 });
 
+it("cuts off a trial model that thinks until time runs out, so the backup still fits", async () => {
+  vi.useFakeTimers();
+  const answer = { model: AI_FALLBACK_MODEL, choices: [{ delta: { content: "{}" } }] };
+  create.mockImplementationOnce(async (_body: unknown, { signal }: { signal: AbortSignal }) => (async function* () {
+    while (!signal.aborted) {
+      await new Promise(resolve => setTimeout(resolve, 5_000));
+      yield { choices: [{ delta: {} }] };
+    }
+    throw Object.assign(new Error("aborted"), { name: "AbortError" });
+  })());
+  create.mockResolvedValueOnce((async function* () { yield answer; })());
+  const session = new AISession("qwen/qwen4-35b-a3b");
+  session.mixArm = "trial";
+  session.deadline = Date.now() + 280_000;
+  const chunks: unknown[] = [];
+  const done = (async () => { for await (const chunk of await session.create({ model: "x", messages: [], stream: true })) chunks.push(chunk); })();
+  await vi.advanceTimersByTimeAsync(280_000 - AI_FALLBACK_MIN_MS + 5_000);
+  await done;
+  expect(chunks.at(-1)).toEqual(answer);
+  expect(session.metadata.aiRouting.primaryFailure).toMatch(/still working when time ran out/);
+});
+
+describe("withStartDates", () => {
+  const now = new Date("2026-12-20T12:00:00Z");
+  it("restarts only the task that changed, and keeps the date when a mix is turned off", () => {
+    const old = { design: list, wire: list, since: { design: "2026-12-01", wire: "2026-12-01" } };
+    expect(withStartDates({ design: [list[0]], wire: list }, old, now).since).toEqual({ design: now.toISOString(), wire: "2026-12-01" });
+    expect(withStartDates({ design: [], wire: [] }, old, now).since).toEqual(old.since);
+  });
+});
+
 describe("summarizeTrials", () => {
   const row = (patch: Partial<TrialRow> = {}): TrialRow => ({
-    action: "iterate-design", userId: "a", success: true, errorMessage: null, qualityScore: 90, durationMs: 10_000, costUsd: 0.1,
+    createdAt: new Date("2026-12-20"), action: "iterate-design", userId: "a", success: true, errorMessage: null, qualityScore: 90, durationMs: 10_000, costUsd: 0.1,
     stopReason: "quality-threshold", abortCause: null, runStatus: { requestCompleted: true, outcome: "checked-draft", electricalCheck: "passed", requirementsCheck: "complete" },
     aiRouting: { primaryModel: main, mixArm: "main" }, ...patch,
   });
@@ -90,6 +122,10 @@ describe("summarizeTrials", () => {
     });
     expect(result.find(r => r.model === "gemini-4-helium")).toMatchObject({ requests: 2, passed: 0, failed: 1, neededBackup: 1, averageScore: null });
     expect(result.find(r => r.task === "wire")).toMatchObject({ model: main, requests: 1, passed: 1 });
+  });
+  it("ignores requests from before the current mix", () => {
+    const rows = [row({ createdAt: new Date("2026-12-10") }), row(), row({ action: "wire-components", createdAt: new Date("2026-12-10") })];
+    expect(summarizeTrials(rows, { design: "2026-12-15T00:00:00Z" }).map(r => [r.task, r.requests])).toEqual([["design", 1], ["wire", 1]]);
   });
 });
 

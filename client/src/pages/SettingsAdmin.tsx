@@ -34,7 +34,9 @@ export default function SettingsAdmin() {
   const [defaultAIModel, setDefaultAIModel] = useState("");
   const [aiWireModel, setAIWireModel] = useState("");
   const [savingWire, setSavingWire] = useState(false);
-  const [modelMix, setModelMix] = useState<ModelMix>({ design: [], wire: [] });
+  // Set once settings load: an empty card shown after a failed load could be saved over the real mix.
+  const [modelMix, setModelMix] = useState<ModelMix>();
+  const [savedModels, setSavedModels] = useState({ design: "", wire: "" });
   const [routingEnabled, setRoutingEnabled] = useState(true);
   const [defaultRoutingStyle, setDefaultRoutingStyle] = useState("orthogonal");
   const [routingStyleOptions, setRoutingStyleOptions] = useState<string[]>([]);
@@ -79,7 +81,8 @@ export default function SettingsAdmin() {
         setAIModel(data.aiModel || "");
         setDefaultAIModel(data.defaultAIModel || "");
         setAIWireModel(data.aiWireModel || "");
-        setModelMix(data.modelMix ?? { design: [], wire: [] });
+        setModelMix(data.modelMix);
+        setSavedModels({ design: data.aiModel || "", wire: data.aiWireModel || "" });
         setRoutingEnabled(data.wireRoutingSelectorEnabled ?? true);
         setDefaultRoutingStyle(data.defaultWireRoutingStyle || "orthogonal");
         setRoutingStyleOptions(data.wireRoutingStyleOptions || []);
@@ -120,6 +123,7 @@ export default function SettingsAdmin() {
       if (!response.ok) throw new Error("Failed to save AI model");
       const data = await response.json();
       setAIModel(data.aiModel);
+      setSavedModels(current => ({ ...current, design: data.aiModel }));
       toast({ title: "Saved", description: `AI model set to ${data.aiModel}` });
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
@@ -140,6 +144,7 @@ export default function SettingsAdmin() {
       if (!response.ok) throw new Error("Failed to save AI Wire model");
       const data = await response.json();
       setAIWireModel(data.aiWireModel);
+      setSavedModels(current => ({ ...current, wire: data.aiWireModel }));
       toast({ title: "Saved", description: data.aiWireModel ? `AI Wire model set to ${data.aiWireModel}` : "AI Wire now uses the main AI model" });
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
@@ -252,7 +257,7 @@ export default function SettingsAdmin() {
           </CardContent>
         </Card>
 
-        <ModelMixCard initialMix={modelMix} mainModels={{ design: aiModel, wire: aiWireModel || aiModel }} />
+        {modelMix && <ModelMixCard initialMix={modelMix} mainModels={{ design: savedModels.design, wire: savedModels.wire || savedModels.design }} />}
 
         <Card className="mt-6">
           <CardHeader>

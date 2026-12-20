@@ -683,7 +683,10 @@ score, time, cost) over 30 days.
 - Only requests made while a mix is on are compared (`aiRouting.mixArm` in the
   log), each credited to the model it was *assigned*, even when the backup answered.
 - A trial model needs a price and an API key. If it errors, even with a 400,
-  the backup takes over.
+  stalls past its time or sends an unreadable design, the backup takes over.
+- Requests with a picture always use the main model (not every trial can see).
+- Changing a task's mix restarts its comparison (`since` in the setting). A
+  changed thinking level does not: remove and re-add the model to restart.
 - Setting `ai_model_mix` in `app_settings`; empty lists turn it off.
 - Adding a candidate: price in `pricing.ts`, benchmark it at two thinking
   levels, put the better one in `MODEL_REQUEST_PROFILES`.
