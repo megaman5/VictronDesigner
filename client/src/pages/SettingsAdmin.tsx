@@ -1,3 +1,4 @@
+import { ModelMixCard, type ModelMix } from "@/components/ModelMixCard";
 import { AdminLayout } from "@/components/AdminLayout";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
@@ -31,6 +32,11 @@ export default function SettingsAdmin() {
   const [saving, setSaving] = useState(false);
   const [aiModel, setAIModel] = useState("");
   const [defaultAIModel, setDefaultAIModel] = useState("");
+  const [aiWireModel, setAIWireModel] = useState("");
+  const [savingWire, setSavingWire] = useState(false);
+  // Set once settings load: an empty card shown after a failed load could be saved over the real mix.
+  const [modelMix, setModelMix] = useState<ModelMix>();
+  const [savedModels, setSavedModels] = useState({ design: "", wire: "" });
   const [routingEnabled, setRoutingEnabled] = useState(true);
   const [defaultRoutingStyle, setDefaultRoutingStyle] = useState("orthogonal");
   const [routingStyleOptions, setRoutingStyleOptions] = useState<string[]>([]);
@@ -74,6 +80,9 @@ export default function SettingsAdmin() {
         const data = await response.json();
         setAIModel(data.aiModel || "");
         setDefaultAIModel(data.defaultAIModel || "");
+        setAIWireModel(data.aiWireModel || "");
+        setModelMix(data.modelMix);
+        setSavedModels({ design: data.aiModel || "", wire: data.aiWireModel || "" });
         setRoutingEnabled(data.wireRoutingSelectorEnabled ?? true);
         setDefaultRoutingStyle(data.defaultWireRoutingStyle || "orthogonal");
         setRoutingStyleOptions(data.wireRoutingStyleOptions || []);
@@ -114,11 +123,33 @@ export default function SettingsAdmin() {
       if (!response.ok) throw new Error("Failed to save AI model");
       const data = await response.json();
       setAIModel(data.aiModel);
+      setSavedModels(current => ({ ...current, design: data.aiModel }));
       toast({ title: "Saved", description: `AI model set to ${data.aiModel}` });
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveAIWireModel = async () => {
+    const model = aiWireModel.trim();
+    setSavingWire(true);
+    try {
+      const response = await fetch("/api/admin/settings/ai-wire-model", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      });
+      if (!response.ok) throw new Error("Failed to save AI Wire model");
+      const data = await response.json();
+      setAIWireModel(data.aiWireModel);
+      setSavedModels(current => ({ ...current, wire: data.aiWireModel }));
+      toast({ title: "Saved", description: data.aiWireModel ? `AI Wire model set to ${data.aiWireModel}` : "AI Wire now uses the main AI model" });
+    } catch (error: any) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } finally {
+      setSavingWire(false);
     }
   };
 
@@ -189,7 +220,7 @@ export default function SettingsAdmin() {
         <Card>
           <CardHeader>
             <CardTitle>AI Model</CardTitle>
-            <CardDescription>Controls the OpenAI model used for system generation, AI wiring, and iterative generation. Default: {defaultAIModel}</CardDescription>
+            <CardDescription>Controls the model used to generate and change designs (and AI Wire, unless it has its own model below). Default: {defaultAIModel}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
@@ -205,6 +236,28 @@ export default function SettingsAdmin() {
             </div>
           </CardContent>
         </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>AI Wire Model</CardTitle>
+            <CardDescription>Model used only for AI Wire (wiring parts already on the canvas). Leave empty to use the main AI model.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="ai-wire-model">Model name</Label>
+              <Input id="ai-wire-model" value={aiWireModel} onChange={(event) => setAIWireModel(event.target.value)} placeholder={aiModel ? `Same as main (${aiModel})` : "Same as main"} />
+            </div>
+            <div className="flex gap-2">
+              <Button onClick={saveAIWireModel} disabled={savingWire} className="gap-2">
+                {savingWire ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                Save AI Wire Model
+              </Button>
+              <Button variant="outline" onClick={() => setAIWireModel("")} disabled={!aiWireModel}>Use Main Model</Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {modelMix && <ModelMixCard initialMix={modelMix} mainModels={{ design: savedModels.design, wire: savedModels.wire || savedModels.design }} />}
 
         <Card className="mt-6">
           <CardHeader>

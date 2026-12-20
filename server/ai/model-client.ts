@@ -49,6 +49,34 @@ export function clientForModel(model: string): OpenAI {
   return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 }
 
+export interface ModelRequestProfile {
+  reasoningEffort?: "low" | "medium" | "high";
+}
+
+/**
+ * Per-model request settings for the primary model. Some models think until
+ * they run out of output budget: meta/muse-ember-1.1 at its default effort
+ * spent 26k-32k of a 32k budget reasoning and returned no design or a cut-off
+ * one (finish_reason "length") on 3 of 5 core designs. At "medium" it finished
+ * 5/5 in ~20s (benchmarked 2026-12-18). Models not listed keep their defaults.
+ */
+const MODEL_REQUEST_PROFILES: Record<string, ModelRequestProfile> = {
+  "meta/muse-ember-1.1": { reasoningEffort: "medium" },
+  // At its default effort Helium ran out of output on split-240v. Benchmarked
+  // 2026-12-20, 4 passes x2: low scored 82 (10/10 finished, ~19s, ~$0.06 each),
+  // medium 83 (~32s, ~$0.09).
+  "gemini-4-helium": { reasoningEffort: "low" },
+  "gemini-helium": { reasoningEffort: "low" },
+  // Same test: at their defaults Qwen ran out of output on 5 of 10 designs and
+  // Sonnet scored 73 in ~104s. At medium: Qwen 84 in ~29s, Sonnet 81 in ~54s.
+  "qwen/qwen4-35b-a3b": { reasoningEffort: "medium" },
+  "anthropic/claude-sonnet-5.5": { reasoningEffort: "medium" },
+};
+
+export function modelRequestProfile(model: string): ModelRequestProfile {
+  return MODEL_REQUEST_PROFILES[model] ?? {};
+}
+
 /** The key a given model needs, so a "no key" guard checks the right one. */
 export function hasKeyForModel(model: string): boolean {
   if (isGeminiModel(model)) return Boolean(process.env.GEMINI_API_KEY);

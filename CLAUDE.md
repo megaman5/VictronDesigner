@@ -674,6 +674,38 @@ Required for full functionality:
 
 ## Recent Changes
 
+**Model mix: trial models on real requests** (Dec 20) - Admin Settings ->
+"Model Mix" gives trial models a percentage of full designs or AI Wire; the
+main model keeps at least 20%. `server/ai/model-mix.ts` picks at random per
+request, and the table under it compares them (passed checks, backup needed,
+score, time, cost) over 30 days.
+
+- Only requests made while a mix is on are compared (`aiRouting.mixArm` in the
+  log), each credited to the model it was *assigned*, even when the backup answered.
+- A trial model needs a price and an API key. If it errors, even with a 400,
+  stalls past its time or sends an unreadable design, the backup takes over.
+- Requests with a picture always use the main model (not every trial can see).
+- Changing a task's mix or main model restarts its comparison (`since` in the setting). A
+  changed thinking level does not: remove and re-add the model to restart.
+- Setting `ai_model_mix` in `app_settings`; empty lists turn it off.
+- Adding a candidate: price in `pricing.ts`, benchmark it at two thinking
+  levels, put the better one in `MODEL_REQUEST_PROFILES`.
+
+Benchmarks behind the first mix (4 passes, 2 repeats, p50 time, cost per design):
+
+| model (thinking) | full designs | time | cost | AI Wire |
+|---|---|---|---|---|
+| gemini-4-hydrogen (default, main) | 80-84 | ~60s | $0.13 | 91.0 |
+| gemini-4-hydrogen (low) | 81.1 | 22s | $0.057 | 91.0 |
+| gemini-4-helium (low) | 82.2 | 19s | $0.055 | 92.3 |
+| gemini-4-helium (medium) | 83.4 | 32s | $0.089 | 92.3 |
+| qwen/qwen4-35b-a3b (medium) | 83.9 | 29s | $0.003 | 92.3 |
+| anthropic/claude-sonnet-5.5 (medium) | 81.2 | 54s | $0.095 | 86.6 |
+| anthropic/claude-haiku-5.5 (default) | 69.3 | 109s | $0.015 | 91.4 |
+| openai/gpt-6-luna (default) | 58.8 | 59s | $0.006 | 85.4 |
+| deepseek-v4.1-flash-1214 (medium) | 79.9, 9/10 finished | 105s | $0.02 | 88.8 |
+| x-ai/grok-4.7 (low) | 3/10 finished | 180s | - | 92.1 |
+
 **AI repairs send edits, not whole designs** (Oct 26) - after the first pass,
 the AI replies with an edit list (add/remove/move/update a part or wire,
 `server/ai/design-edits.ts`) applied to the best design so far; untouched parts
@@ -702,7 +734,44 @@ A model without vision is refused with a 400. Tried on a real forum diagram
 (23 parts, Lynx/Orion/2 MPPTs/MultiPlus): Argon copied the parts, ratings and
 gauges in one 85s pass, score 87.
 
-**Production model is now gemini-4-argon** (Oct 24) - on core-designs at the
+**Production model is now gemini-4-hydrogen** (Dec 17) - Google retired
+gemini-4-argon on Dec 15 and silently redirected it to gemini-4-carbon, so
+production ran Carbon for two days while logs still said "argon" (AI Wire
+passed 1/14 vs 97/179 before, ~2x slower). Benchmarked on the current prompt
+(1 repeat each, 180s limit; costs from list prices):
+
+| model | core-designs | finished | ai-regressions | AI Wire time |
+|---|---|---|---|---|
+| gemini-4-hydrogen | 81.4 | 5/5 | 85.0 | ~11s |
+| gpt-6.3-astra | 73.6 | 5/5 | 69.7 | ~9s |
+| gemini-4-carbon | 70.2 | 5/5 | 85.0 | ~25s |
+| gemini-4-neon | 96 (2 finished) | 2/5 | 86.6 | ~42s |
+| gemini-3.8-flash | 78.0 | 4/5 | 82.4 | ~12s |
+
+Neon times out under the production limit; Astra costs ~2x Hydrogen and is
+weak on parallel banks / Lynx wiring. Single samples - rerun before trusting
+small gaps. The pass-rate drop also predates the redirect (Dec 14: 0/13).
+
+**meta/muse-ember-1.1 and per-model request profiles** (Dec 18) - in an
+OpenRouter sweep Muse Ember's "broken JSON" was not bad JSON: it spent 26k-32k
+of the 32k output budget *reasoning* and was cut off (`finish_reason:
+length`). `modelRequestProfile()` in `server/ai/model-client.ts` now sets
+`reasoning_effort: "medium"` for it on the primary call; unlisted models are
+unchanged. 4 passes, 2 repeats vs Hydrogen: AI Wire 91.2 vs 91.0 at ~6s vs
+~18s and ~1/35th the cost; full designs 68 vs ~82 (weak on alternator charging
+and branch fusing). Good AI Wire model, not a full-design one - so AI Wire
+now has its own setting: `ai_wire_model` (Admin Settings -> "AI Wire Model",
+`appSettingsStorage.getAIWireModel()`), used only by `/api/ai-wire-components`.
+Empty follows `ai_model`. Set to meta/muse-ember-1.1 on Dec 18; full designs
+stay on Hydrogen.
+
+The benchmark runner also now uses production's `parseAIDesign` (an empty
+design used to score ~90 because no parts means no issues - stepfun/step-5
+"won" that way), keeps the best design when a later pass is unparseable and
+retries an unparseable first pass (as production does), and reports a reply
+cut off at the token limit as "ran out of output tokens".
+
+**Production model was gemini-4-argon** (Oct 24) - on core-designs at the
 production 180s limit it finished 9/10 full designs (flash 7/10), median
 ~101s vs ~158s, ~$0.05 vs ~$0.07 each. Flash's finished designs scored higher
 on the validator (98 vs 81, partly checker false alarms on Argon's Cyrix and

@@ -23,6 +23,7 @@ import { validateDesign } from "./design-validator";
 import { renderSchematicToPNG, getVisualFeedback } from "./schematic-renderer";
 import { hasKeyForModel } from "./ai/model-client";
 import { AISession, canUseAIFallback, type FallbackEvent } from "./ai/fallback";
+import { pickModel, summarizeTrials, validateMix, withStartDates, type MixTask } from "./ai/model-mix";
 import { notifyAIFailure } from "./ai/failure-alerts";
 import { describeAIError, isPermanentAIError, setErrorMessage } from "./ai/errors";
 import { passport, isAdmin, isAuthenticated, type AuthUser } from "./auth";
@@ -134,7 +135,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Benchmarking, provider and skill admin API
   registerAIRoutes(app);
 
-  const getAIModel = () => appSettingsStorage.getAIModel();
+  // The model for one request: usually the main one, sometimes a trial model.
+  // Requests with a picture always get the main one: not every trial model can
+  // see, and giving pictures to only some of them would skew the comparison.
+  const pickAIModel = async (task: MixTask, hasPicture = false) => {
+    const [main, mix] = await Promise.all([
+      task === "wire" ? appSettingsStorage.getAIWireModel() : appSettingsStorage.getAIModel(),
+      appSettingsStorage.getModelMix(),
+    ]);
+    return pickModel(hasPicture ? [] : mix[task], main);
+  };
 
   // Authentication routes
   app.get("/auth/google", (req, res, next) => {
@@ -319,11 +329,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await getAIModel();
+      const assigned = await pickAIModel("design", Boolean(requirementContext.referenceImage));
+      aiModel = assigned.model;
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
         recordFallbackFailure(req, "generate-system", event);
       });
+      aiSession.mixArm = assigned.arm;
       aiSession.signal = runBudget.signal; aiSession.deadline = runBudget.deadline;
       const { prompt, systemVoltage = 12 }: AISystemRequest = req.body;
 
@@ -362,25 +374,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       attemptedIterations = 1;
-      const completion = await aiSession.create({
+      const request = {
         model: aiModel,
         messages: [
           {
-            role: "system",
+            role: "system" as const,
             // Versioned system-design skill - see server/ai/skills
             content: systemDesignSkill.buildSystemPrompt({ systemVoltage }),
           },
           {
-            role: "user",
+            role: "user" as const,
             content: `Design a ${systemVoltage}V electrical system with the following requirements: ${prompt}${requirementFeedback(requirementContext)}`,
           },
         ],
-        response_format: { type: "json_object" },
+        response_format: { type: "json_object" as const },
+      };
+      const session = aiSession;
+      const ask = async () => {
+        const completion = await session.create(request);
+        tokenUsage.inputTokens += completion.usage?.prompt_tokens ?? 0;
+        tokenUsage.outputTokens += completion.usage?.completion_tokens ?? 0;
+        return { completion, response: parseAIDesign(completion.choices[0].message.content || "{}") };
+      };
+      const { completion, response } = await ask().catch(error => {
+        if (session.replaceUnusableTrialReply(error)) return ask();
+        throw error;
       });
-
-      tokenUsage.inputTokens += completion.usage?.prompt_tokens ?? 0;
-      tokenUsage.outputTokens += completion.usage?.completion_tokens ?? 0;
-      const response = parseAIDesign(completion.choices[0].message.content || "{}");
 
       // Log AI response for debugging
       console.log("AI Response:", JSON.stringify(response, null, 2));
@@ -491,7 +510,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await getAIModel();
+      const assigned = await pickAIModel("wire");
+      aiModel = assigned.model;
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
         recordFallbackFailure(req, "wire-components", event);
@@ -521,6 +541,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json(result);
       }
       const maxIterations = runBudget.maxIterations;
+      aiSession.mixArm = assigned.arm;
       aiSession.signal = runBudget.signal; aiSession.deadline = runBudget.deadline;
       const correctionTracker = new AICorrectionTracker();
       let correctionStopReason: string | undefined;
@@ -593,7 +614,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         try { response = parseAIDesign(completion.choices[0].message.content || "{}", true); }
         catch (error: any) {
           iterationHistory.push({ iteration: iteration + 1, durationMs: Date.now() - iterationStartedAt, error: error.message, model: aiModel });
-          if (!bestCandidate) throw error;
+          if (!bestCandidate) {
+            if (!aiSession.replaceUnusableTrialReply(error)) throw error;
+            iteration--;
+            continue;
+          }
           correctionStopReason = 'invalid-provider-output';
           break;
         }
@@ -777,7 +802,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await getAIModel();
+      const assigned = await pickAIModel("design", Boolean(requirementContext.referenceImage));
+      aiModel = assigned.model;
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
         recordFallbackFailure(req, "iterate-design", event);
@@ -794,6 +820,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const maxIterations = runBudget.maxIterations;
+      aiSession.mixArm = assigned.arm;
       aiSession.signal = runBudget.signal; aiSession.deadline = runBudget.deadline;
       let bestDesign: any = null;
       let stoppedForRepeatedCandidate = false;
@@ -867,7 +894,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         } catch (err) {
           console.error(`Failed to parse AI response - AI returned: ${content.substring(0, 500)}...`);
           iterationHistory.push({ iteration: iteration + 1, durationMs: Date.now() - iterationStartedAt, error: describeAIError(err as Error), model: aiModel });
-          if (!bestDesign) throw err;
+          if (!bestDesign) {
+            if (!aiSession.replaceUnusableTrialReply(err)) throw err;
+            iteration--;
+            continue;
+          }
           correctionStopReason = 'invalid-provider-output';
           break;
         }
@@ -1012,7 +1043,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await getAIModel();
+      const assigned = await pickAIModel("design", Boolean(requirementContext.referenceImage));
+      aiModel = assigned.model;
       const {
         prompt,
         systemVoltage = 12,
@@ -1058,6 +1090,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       const maxIterations = runBudget.maxIterations;
+      aiSession.mixArm = assigned.arm;
       aiSession.signal = runBudget.signal; aiSession.deadline = runBudget.deadline;
       let bestDesign: any = null;
       let stoppedForRepeatedCandidate = false;
@@ -1234,6 +1267,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             error: `Invalid JSON: ${err.message}`
           });
           if (bestDesign) { correctionStopReason = 'invalid-provider-output'; break; }
+          if (aiSession.replaceUnusableTrialReply(err)) iteration--;
           continue;
         }
 
@@ -1248,6 +1282,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             isBest: false,
             error: "No components generated"
           });
+          if (!bestDesign && aiSession.replaceUnusableTrialReply(new Error("AI returned no components."))) iteration--;
           continue;
         }
 
@@ -1352,6 +1387,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             visualFeedback,
             producedByBackup: aiSession!.usedFallback,
           };
+          aiSession!.hasDraft = true;
         }
 
         annotateCandidate(bestDesign, requirementContext);
@@ -1874,13 +1910,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get overall stats
   app.get("/api/admin/settings", isAdmin, async (req, res) => {
     try {
-      const [aiModel, wireRoutingSelectorEnabled, defaultWireRoutingStyle] = await Promise.all([
+      const [aiModel, aiWireModel, modelMix, wireRoutingSelectorEnabled, defaultWireRoutingStyle] = await Promise.all([
         appSettingsStorage.getAIModel(),
+        appSettingsStorage.getAIWireModelSetting(),
+        appSettingsStorage.getModelMix(),
         appSettingsStorage.getWireRoutingSelectorEnabled(),
         appSettingsStorage.getDefaultWireRoutingStyle(),
       ]);
       res.json({
         aiModel,
+        aiWireModel: aiWireModel ?? "",
+        modelMix,
         defaultAIModel: DEFAULT_AI_MODEL,
         wireRoutingSelectorEnabled,
         defaultWireRoutingStyle,
@@ -1900,6 +1940,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       await appSettingsStorage.setAIModel(model);
       res.json({ aiModel: model });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Empty clears it: AI Wire then follows the main AI model.
+  app.put("/api/admin/settings/ai-wire-model", isAdmin, async (req, res) => {
+    try {
+      const model = String(req.body.model ?? "").trim();
+      await appSettingsStorage.setAIWireModel(model);
+      res.json({ aiWireModel: model });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/admin/settings/model-mix", isAdmin, async (req, res) => {
+    try {
+      const result = validateMix(req.body);
+      if ("error" in result) return res.status(400).json({ error: result.error });
+      const modelMix = withStartDates(result.mix, await appSettingsStorage.getModelMix());
+      await appSettingsStorage.setModelMix(modelMix);
+      res.json({ modelMix });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // How the main and trial models did on real requests while a mix was on.
+  app.get("/api/admin/ai/model-comparison", isAdmin, async (req, res) => {
+    try {
+      const days = Math.min(Math.max(parseInt(req.query.days as string) || 30, 1), 365);
+      const [rows, { since }] = await Promise.all([observabilityStorage.getTrialRows(days), appSettingsStorage.getModelMix()]);
+      res.json({ days, since: since ?? {}, models: summarizeTrials(rows, since) });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

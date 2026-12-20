@@ -21,10 +21,11 @@ vi.mock("../../server/ai/usage-limits", () => ({
 vi.mock("../../server/app-settings-storage", () => ({
   DEFAULT_AI_MODEL: "gemini-3.8-flash", DEFAULT_WIRE_ROUTING_STYLE: "orthogonal",
   WIRE_ROUTING_STYLE_VALUES: ["orthogonal"],
-  appSettingsStorage: { getAIModel: vi.fn().mockResolvedValue("gemini-3.8-flash") },
+  appSettingsStorage: { getAIModel: vi.fn().mockResolvedValue("gemini-3.8-flash"), getModelMix: vi.fn().mockResolvedValue({ design: [], wire: [] }), getAIWireModel: vi.fn().mockResolvedValue("gemini-3.8-flash") },
 }));
 vi.mock("../../server/ai/model-client", () => ({
   hasKeyForModel: () => true,
+  modelRequestProfile: () => ({}),
   clientForModel: () => ({ chat: { completions: { create: mocks.create } } }),
 }));
 
@@ -186,6 +187,41 @@ describe("Production AI endpoints during a billing outage", () => {
       expect(text).toContain("battery-1");
       expect(mocks.log).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
     });
+
+  it.each(endpoints)("%s hands a trial model's cut-off reply to the backup", async (endpoint, body) => {
+    const { appSettingsStorage } = await import("../../server/app-settings-storage");
+    const trial = [{ model: "gemini-4-helium", percent: 80 }];
+    vi.mocked(appSettingsStorage.getModelMix).mockResolvedValueOnce({ design: trial, wire: trial });
+    const roll = vi.spyOn(Math, "random").mockReturnValueOnce(0);
+    enableFallback();
+    const cutOff = '{"components":[{"id":"batt';
+    const usage = { prompt_tokens: 7, completion_tokens: 3 };
+    mocks.create.mockImplementationOnce(async request => request.stream
+      ? (async function* () { yield { choices: [{ delta: { content: cutOff } }] }; yield { choices: [], usage }; })()
+      : { choices: [{ message: { content: cutOff }, finish_reason: "length" }], usage });
+    const { response, text } = await post(endpoint, body);
+    roll.mockRestore();
+    expect(response.status).toBe(200);
+    expect(text).toContain('"usedFallback":true');
+    expect(mocks.create.mock.calls.map(call => call[0].model)).toEqual(["gemini-4-helium", backupModel]);
+    expect(mocks.log).toHaveBeenCalledWith(expect.objectContaining({
+      success: true, model: backupModel,
+      aiRouting: expect.objectContaining({ primaryModel: "gemini-4-helium", mixArm: "trial", usedFallback: true }),
+      modelUsage: [{ model: "gemini-4-helium", inputTokens: 7, outputTokens: 3 }, { model: backupModel, inputTokens: 20, outputTokens: 10 }],
+    }));
+  });
+
+  it("AI Wire uses its own model setting; full designs keep the main one", async () => {
+    const { appSettingsStorage } = await import("../../server/app-settings-storage");
+    vi.mocked(appSettingsStorage.getAIWireModel).mockResolvedValueOnce("meta/muse-ember-1.1");
+    mocks.create.mockResolvedValue({ choices: [{ message: { content: JSON.stringify({ wires: [] }) } }] });
+    await post("/api/ai-wire-components", { components: design.components, maxIterations: 1 });
+    expect(mocks.create.mock.calls[0][0].model).toBe("meta/muse-ember-1.1");
+    mocks.create.mockClear();
+    mocks.create.mockResolvedValue({ choices: [{ message: { content: JSON.stringify(design) } }] });
+    await post("/api/ai-generate-system", { prompt: "Test system" });
+    expect(mocks.create.mock.calls[0][0].model).toBe("gemini-3.8-flash");
+  });
 
   it("sends the previous wiring and validator feedback on the next correction pass", async () => {
     const wire = { id: "previous-wire", fromComponentId: "battery-1", toComponentId: "fuse-1", fromTerminal: "positive", toTerminal: "in", polarity: "positive", gauge: "4/0 AWG", length: 1 };

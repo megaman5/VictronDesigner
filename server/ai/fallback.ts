@@ -3,10 +3,11 @@ import type {
   ChatCompletionCreateParamsNonStreaming, ChatCompletionCreateParamsStreaming,
 } from "openai/resources/chat/completions";
 import { APIConnectionError, APIUserAbortError } from "openai";
-import { clientForModel, hasKeyForModel } from "./model-client";
+import { clientForModel, hasKeyForModel, modelRequestProfile } from "./model-client";
 import { inferProvider } from "./providers";
 import { describeAIError, setErrorMessage } from "./errors";
 import { redactSecrets } from "./key-vault";
+import type { MixArm } from "./model-mix";
 
 // The backup is the production model again, thinking briefly. Every primary
 // failure in Oct 2026 was Gemini thinking past the idle limit, not an outage,
@@ -29,6 +30,9 @@ export const AI_COMPLETION_TIMEOUT_MS = 180_000;
 export const AI_FALLBACK_MIN_MS = 60_000;
 // The primary is never cut shorter than this to make room for the backup.
 const AI_PRIMARY_MIN_IDLE_MS = 30_000;
+// Timers fire slightly late; without this the cut-off primary would leave just
+// under AI_FALLBACK_MIN_MS and the backup would be refused.
+const AI_FALLBACK_MARGIN_MS = 1_000;
 
 export interface ModelUsage {
   model: string;
@@ -68,6 +72,10 @@ export class AISession {
   model: string;
   readonly primaryModel: string;
   usedFallback = false;
+  /** Set while a model mix is on: whether this request got the main model or a trial one. */
+  mixArm?: MixArm;
+  /** Set once the run has a usable design, which the user gets if time runs out. */
+  hasDraft = false;
   signal?: AbortSignal;
   /** Epoch ms when the whole run ends; lets the session keep time for the backup. */
   deadline?: number;
@@ -88,7 +96,7 @@ export class AISession {
       provider: inferProvider(this.model),
       usageComplete: this.usageComplete,
       modelUsage: this.usage.map(row => ({ ...row })),
-      aiRouting: { primaryModel: this.primaryModel, servedModel: this.attempts.at(-1)?.servedModel ?? this.model, usedFallback: this.usedFallback, primaryFailure: this.primaryFailure, failure: this.lastError, fallbackProvider: inferProvider(AI_FALLBACK_MODEL), fallbackIsIndependent: inferProvider(AI_FALLBACK_MODEL) !== inferProvider(this.primaryModel), abortCause: this.signal?.reason?.abortCause ?? this.abortCause, attempts: this.attempts.map(row => ({ ...row })) },
+      aiRouting: { primaryModel: this.primaryModel, mixArm: this.mixArm, servedModel: this.attempts.at(-1)?.servedModel ?? this.model, usedFallback: this.usedFallback, primaryFailure: this.primaryFailure, failure: this.lastError, fallbackProvider: inferProvider(AI_FALLBACK_MODEL), fallbackIsIndependent: inferProvider(AI_FALLBACK_MODEL) !== inferProvider(this.primaryModel), abortCause: this.signal?.reason?.abortCause ?? this.abortCause, attempts: this.attempts.map(row => ({ ...row })) },
     };
   }
 
@@ -124,17 +132,29 @@ export class AISession {
     row.outputTokens += outputTokens;
   }
 
-  /** On late passes, cut the primary early enough that the backup still fits. */
-  private primaryTimeout(limit: number): number {
-    if (this.usedFallback || this.deadline === undefined || !canUseAIFallback()) return limit;
-    const primaryShare = this.deadline - Date.now() - AI_FALLBACK_MIN_MS;
-    return primaryShare >= AI_PRIMARY_MIN_IDLE_MS ? Math.min(limit, primaryShare) : limit;
+  /** How long the primary can run and still leave room for the backup; undefined when there is no room to keep. */
+  private primaryShare(): number | undefined {
+    if (this.usedFallback || this.deadline === undefined || !canUseAIFallback()) return undefined;
+    const share = this.deadline - Date.now() - AI_FALLBACK_MIN_MS - AI_FALLBACK_MARGIN_MS;
+    return share >= AI_PRIMARY_MIN_IDLE_MS ? share : undefined;
   }
 
-  private switchToFallback(error: any): boolean {
+  /**
+   * Call when a reply arrived but held no usable design. A trial model's bad
+   * reply is our experiment's problem, not the user's, so the backup takes
+   * over. Returns true when the caller should ask again for the same pass.
+   */
+  replaceUnusableTrialReply(error: any): boolean {
+    return this.mixArm === "trial" && this.switchToFallback(error, true);
+  }
+
+  private switchToFallback(error: any, unusableReply = false): boolean {
     if (this.signal?.aborted) return false;
     if (this.deadline !== undefined && this.deadline - Date.now() < AI_FALLBACK_MIN_MS) return false;
-    if (this.usedFallback || !canUseAIFallback() || !shouldFallback(error)) return false;
+    if (this.usedFallback || !canUseAIFallback()) return false;
+    // A trial model refusing a request (a 400, say) is our experiment's problem,
+    // not the user's, so any provider error there goes to the backup.
+    if (!unusableReply && !shouldFallback(error) && !(this.mixArm === "trial" && error?.status >= 400)) return false;
     this.primaryFailure = redactSecrets(describeAIError(error as any));
     this.model = AI_FALLBACK_MODEL;
     this.usedFallback = true;
@@ -152,7 +172,14 @@ export class AISession {
   }
 
   private body(body: ChatCompletionCreateParamsNonStreaming | ChatCompletionCreateParamsStreaming) {
-    if (!this.usedFallback) return { ...body, model: this.model, ...(body.stream ? { stream_options: { include_usage: true } } : {}) };
+    if (!this.usedFallback) {
+      const profile = modelRequestProfile(this.model);
+      return {
+        ...body, model: this.model,
+        ...(profile.reasoningEffort ? { reasoning_effort: profile.reasoningEffort } : {}),
+        ...(body.stream ? { stream_options: { include_usage: true } } : {}),
+      };
+    }
     // The backup only gets the time the primary left, so think briefly. This
     // also makes it a real second chance when it is the same model as the
     // primary. It can see images, so the iteration picture is kept.
@@ -168,8 +195,17 @@ export class AISession {
   private async request(body: ChatCompletionCreateParamsNonStreaming | ChatCompletionCreateParamsStreaming): Promise<any> {
     if (!hasKeyForModel(this.model)) throw Object.assign(new Error(`No API key configured for ${this.model}`), { status: 401 });
     const idle = new AbortController();
-    const timeoutMs = this.primaryTimeout(body.stream ? AI_REQUEST_IDLE_TIMEOUT_MS : AI_COMPLETION_TIMEOUT_MS);
+    const primaryShare = this.primaryShare();
+    const timeoutMs = Math.min(body.stream ? AI_REQUEST_IDLE_TIMEOUT_MS : AI_COMPLETION_TIMEOUT_MS, primaryShare ?? Infinity);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // The idle timer restarts on every chunk, so a trial model that thinks out
+    // loud until the run ends would leave the user with nothing. Cap its total,
+    // unless there is a draft to return: then it gets the same time as the main.
+    let outOfTime = false;
+    const totalTimer = body.stream && this.mixArm === "trial" && !this.hasDraft && primaryShare !== undefined
+      ? setTimeout(() => { outOfTime = true; idle.abort(); }, primaryShare) : undefined;
+    totalTimer?.unref?.();
+    const stopTimers = () => { clearTimeout(timer); clearTimeout(totalTimer); };
     const touch = () => {
       clearTimeout(timer);
       timer = setTimeout(() => idle.abort(), timeoutMs);
@@ -187,7 +223,7 @@ export class AISession {
         this.abortCause = this.signal?.aborted ? this.signal.reason?.abortCause ?? 'client-cancelled' : 'provider-timeout';
         attempt.abortCause = this.abortCause;
         error.abortCause = this.abortCause;
-        setErrorMessage(error, this.abortCause === 'provider-timeout' ? `AI provider sent no response data for ${Math.round(timeoutMs / 1000)} seconds.` : this.signal?.reason?.message ?? 'AI request cancelled.');
+        setErrorMessage(error, this.abortCause === 'provider-timeout' ? outOfTime ? 'AI provider was still working when time ran out for it.' : `AI provider sent no response data for ${Math.round(timeoutMs / 1000)} seconds.` : this.signal?.reason?.message ?? 'AI request cancelled.');
         if (this.signal?.reason?.status) error.status = this.signal.reason.status;
       }
       return error;
@@ -202,22 +238,24 @@ export class AISession {
         streaming = true;
         // Keep the watchdog alive through consumption, resetting on actual
         // provider chunks (including reasoning), rather than SSE heartbeats.
-        return (async function* () {
+        return (async function* (this: AISession) {
           try {
             for await (const chunk of result) {
               touch();
               yield chunk;
             }
+            // The SDK ends an aborted stream quietly instead of throwing.
+            if (this.signal?.aborted || idle.signal.aborted) throw new APIUserAbortError();
           } catch (error) { throw classifyError(error); }
-          finally { clearTimeout(timer); attempt.durationMs = Date.now() - started; }
-        })();
+          finally { stopTimers(); attempt.durationMs = Date.now() - started; }
+        }).call(this);
       }
       attempt.finishReason = result.choices?.[0]?.finish_reason; attempt.servedModel = result.model;
       return result;
     } catch (error: any) {
       throw classifyError(error);
     } finally {
-      if (!streaming) clearTimeout(timer);
+      if (!streaming) stopTimers();
       attempt.durationMs = Date.now() - started;
     }
   }

@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APIConnectionError, APIConnectionTimeoutError, APIUserAbortError } from "openai";
 
-const mocks = vi.hoisted(() => ({ primary: vi.fn(), backup: vi.fn(), hasKey: vi.fn() }));
+const mocks = vi.hoisted(() => ({ primary: vi.fn(), backup: vi.fn(), hasKey: vi.fn(), profiles: {} as Record<string, any> }));
 vi.mock("../../server/ai/model-client", () => ({
   hasKeyForModel: mocks.hasKey,
+  modelRequestProfile: (model: string) => mocks.profiles[model] ?? {},
   // The backup is the same model asked to think briefly; route on that.
   clientForModel: () => ({ chat: { completions: { create: (body: any, options: any) => (body.reasoning_effort === "low" ? mocks.backup : mocks.primary)(body, options) } } }),
 }));
@@ -26,6 +27,19 @@ describe("AI fallback routing", () => {
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
+  it("applies a model's request profile to the primary call only", async () => {
+    mocks.profiles[body.model] = { reasoningEffort: "medium" };
+    try {
+      mocks.primary.mockResolvedValue(completion);
+      await new AISession(body.model).create(body);
+      expect(mocks.primary.mock.calls[0][0].reasoning_effort).toBe("medium");
+    } finally { delete mocks.profiles[body.model]; }
+  });
+  it("sends no reasoning effort for a model without a profile", async () => {
+    mocks.primary.mockResolvedValue(completion);
+    await new AISession(body.model).create(body);
+    expect(mocks.primary.mock.calls[0][0]).not.toHaveProperty("reasoning_effort");
+  });
   it("requests primary stream usage, including edit-list responses", async () => {
     mocks.primary.mockResolvedValue(chunks());
     const session = new AISession(body.model);
@@ -290,7 +304,7 @@ describe("AI fallback routing", () => {
     const result = collect(await session.create({ ...body, stream: true }));
     await vi.advanceTimersByTimeAsync(190_000 - AI_FALLBACK_MIN_MS);
     expect((await result)[0]).toEqual(chunk('{"ok":true}'));
-    expect(session.metadata.aiRouting.primaryFailure).toBe("AI provider sent no response data for 130 seconds.");
+    expect(session.metadata.aiRouting.primaryFailure).toBe("AI provider sent no response data for 129 seconds.");
   });
   it("keeps the full idle limit on early passes", async () => {
     vi.useFakeTimers();
