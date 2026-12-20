@@ -9,6 +9,7 @@ import { estimateCostUsd } from "../pricing";
 import { AI_COMPLETION_TIMEOUT_MS } from "../fallback";
 import { validateDesign } from "../../design-validator";
 import { normalizeAIDesign } from "../../ai-design-normalizer";
+import { parseAIDesign } from "../parse-design";
 import { judgeDesign, type JudgePanelResult } from "./judge";
 
 /**
@@ -311,6 +312,7 @@ async function runCase(args: {
       base.inputTokens = inputTokens; base.outputTokens = outputTokens; base.costUsd = estimateCostUsd(args.model, { inputTokens, outputTokens });
 
       const reply = useEdits && best ? parseRepairReply(response.text) : null;
+      const finishReason = (response.raw as any)?.choices?.[0]?.finish_reason ?? (response.raw as any)?.candidates?.[0]?.finishReason;
       let editOutcome: EditOutcome | undefined;
       let parsed: any;
       if (isEditReply(reply)) {
@@ -318,7 +320,24 @@ async function runCase(args: {
         editOutcome = edited.outcome;
         parsed = edited.design;
       } else {
-        parsed = extractJson(response.text);
+        // Production's parser, not a looser one: it refuses an empty design, which
+        // the validator would otherwise score ~90 (no parts means no issues).
+        try {
+          parsed = parseAIDesign(response.text, Boolean(testCase.existingComponents));
+        } catch (err: any) {
+          // A reply cut off at the output limit is usually a model that spent the
+          // whole budget thinking - say so instead of blaming its JSON.
+          const message = /^(length|MAX_TOKENS)$/.test(String(finishReason))
+            ? `Ran out of output tokens (${response.usage.outputTokens}, ${response.usage.reasoningTokens ?? "?"} of them reasoning) before finishing the design`
+            : err.message;
+          diagnostics.push({ pass, durationMs: Date.now() - passStarted, servedModel: response.servedModel, finishReason, usage: response.usage, error: message });
+          base.diagnostics = diagnostics;
+          base.errorMessage = message;
+          // Same as production: a bad later round keeps the best design so far,
+          // a bad first round is retried while budget remains.
+          if (best) { base.stopReason = "invalid-provider-output"; break; }
+          continue;
+        }
         if (useEdits && best) editOutcome = { kind: "start-over", applied: [], rejected: [], reason: reply?.reason };
       }
       // A wiring skill returns wires only - the components are the fixed input
@@ -371,7 +390,7 @@ async function runCase(args: {
       editFeedback = `${repairFeedback(best!.design)}\nUnmet fixture expectations: ${failedExpectations.join("; ") || "none"}`;
     }
 
-    if (!best) throw new Error("No design produced");
+    if (!best) throw new Error(base.errorMessage ?? "No design produced");
 
     const usage = { inputTokens, outputTokens };
     base.inputTokens = inputTokens;

@@ -7,9 +7,13 @@ import { eq } from "drizzle-orm";
 // the model the benchmarks rejected - gpt-5.4 scored 65.6 with a 58% pass
 // rate against gemini-3.8-flash's 92.0 / 100%. gemini-4-argon took over on
 // 2026-10-24: on core-designs it finished 9/10 full designs (flash 7/10) in
-// ~101s median (flash ~158s) at ~$0.05 each (flash ~$0.07). flash stays the
-// backup model, so a primary failure falls to a different model.
-export const DEFAULT_AI_MODEL = "gemini-4-argon";
+// ~101s median (flash ~158s) at ~$0.05 each (flash ~$0.07). Google retired
+// Argon on 2026-12-15 (silently redirected to gemini-4-carbon), so
+// gemini-4-hydrogen took over on 2026-12-17: on core-designs it scored 81
+// with 5/5 finished (carbon 70, astra 74, neon 2/5 within 180s), and on
+// ai-regressions 85 at ~11s per case. flash stays the backup model, so a
+// primary failure falls to a different model.
+export const DEFAULT_AI_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_WIRE_ROUTING_STYLE = "orthogonal";
 export const WIRE_ROUTING_STYLE_VALUES = ["orthogonal", "rounded", "curved", "straight"];
 
@@ -37,6 +41,23 @@ class AppSettingsStorage {
 
   async setAIModel(model: string): Promise<void> {
     await this.set("ai_model", model);
+  }
+
+  // AI Wire (wiring parts already on the canvas) can use its own model. A
+  // cheap fast model can match the main one there while being weaker at whole
+  // designs: on Dec 18 meta/muse-ember-1.1 tied gemini-4-hydrogen on
+  // ai-regressions (91.2 vs 91.0) at ~1/3 the time and ~1/35th the cost, but
+  // scored 68 vs ~82 on core-designs. Unset (or saved empty) follows ai_model.
+  async getAIWireModelSetting(): Promise<string | null> {
+    return await this.get("ai_wire_model");
+  }
+
+  async getAIWireModel(): Promise<string> {
+    return await this.getAIWireModelSetting() || await this.getAIModel();
+  }
+
+  async setAIWireModel(model: string): Promise<void> {
+    await this.set("ai_wire_model", model);
   }
 
   // Per-user disclaimer acceptance (stores the accepted version string).

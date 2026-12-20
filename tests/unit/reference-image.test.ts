@@ -34,7 +34,7 @@ describe('Design from a picture', () => {
   });
 
   it('only allows models that can see', () => {
-    expect(referenceImageUnsupported('gemini-4-argon')).toBeNull();
+    expect(referenceImageUnsupported('gemini-4-hydrogen')).toBeNull();
     expect(referenceImageUnsupported('some-text-model')).toMatch(/cannot read pictures/);
   });
 

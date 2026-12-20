@@ -24,10 +24,11 @@ vi.mock("../../server/ai/usage-limits", () => ({
 vi.mock("../../server/app-settings-storage", () => ({
   DEFAULT_AI_MODEL: "gemini-3.8-flash", DEFAULT_WIRE_ROUTING_STYLE: "orthogonal",
   WIRE_ROUTING_STYLE_VALUES: ["orthogonal"],
-  appSettingsStorage: { getAIModel: vi.fn().mockResolvedValue("gemini-3.8-flash") },
+  appSettingsStorage: { getAIModel: vi.fn().mockResolvedValue("gemini-3.8-flash"), getAIWireModel: vi.fn().mockResolvedValue("gemini-3.8-flash") },
 }));
 vi.mock("../../server/ai/model-client", () => ({
   hasKeyForModel: () => true,
+  modelRequestProfile: () => ({}),
   clientForModel: () => ({ chat: { completions: { create: mocks.create } } }),
 }));
 

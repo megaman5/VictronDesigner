@@ -101,6 +101,20 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   // gemini-2.5-flash for new API users that month).
   // gemini-4-argon: OpenRouter feed, checked 2026-10-24.
   "gemini-4-argon": { inputPerMTok: 2, outputPerMTok: 10 },
+  // gemini-4-carbon: OpenRouter feed, checked 2026-11-11.
+  "gemini-4-carbon": { inputPerMTok: 2, outputPerMTok: 10 },
+  // gemini-4-hydrogen: OpenRouter feed, checked 2026-11-13.
+  "gemini-4-hydrogen": { inputPerMTok: 1.5, outputPerMTok: 7.5 },
+  // gemini-4-neon: OpenRouter feed, checked 2026-11-25.
+  "gemini-4-neon": { inputPerMTok: 3, outputPerMTok: 15 },
+  // gemini-4-helium (served as gemini-helium): OpenRouter feed, checked 2026-12-19.
+  "gemini-4-helium": { inputPerMTok: 1.5, outputPerMTok: 7.5 },
+  "gemini-helium": { inputPerMTok: 1.5, outputPerMTok: 7.5 },
+  // gpt-6.3-astra: third-party price listings, checked 2026-12-17 (not yet
+  // confirmed on OpenAI's own page). Benchmarked, not adopted.
+  "gpt-6.3-astra": { inputPerMTok: 8, outputPerMTok: 40 },
+  // meta/muse-ember-1.1: OpenRouter feed, checked 2026-12-17.
+  "meta/muse-ember-1.1": { inputPerMTok: 0.07, outputPerMTok: 0.35 },
   "gemini-3.8-flash": { inputPerMTok: 0.75, outputPerMTok: 3.75 },
   "gemini-3.7-flash": { inputPerMTok: 0.75, outputPerMTok: 3.75 },
   "gemini-3.6-flash": { inputPerMTok: 0.75, outputPerMTok: 3.75 },

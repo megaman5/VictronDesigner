@@ -491,7 +491,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await getAIModel();
+      aiModel = await appSettingsStorage.getAIWireModel();
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
         recordFallbackFailure(req, "wire-components", event);
@@ -1874,13 +1874,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get overall stats
   app.get("/api/admin/settings", isAdmin, async (req, res) => {
     try {
-      const [aiModel, wireRoutingSelectorEnabled, defaultWireRoutingStyle] = await Promise.all([
+      const [aiModel, aiWireModel, wireRoutingSelectorEnabled, defaultWireRoutingStyle] = await Promise.all([
         appSettingsStorage.getAIModel(),
+        appSettingsStorage.getAIWireModelSetting(),
         appSettingsStorage.getWireRoutingSelectorEnabled(),
         appSettingsStorage.getDefaultWireRoutingStyle(),
       ]);
       res.json({
         aiModel,
+        aiWireModel: aiWireModel ?? "",
         defaultAIModel: DEFAULT_AI_MODEL,
         wireRoutingSelectorEnabled,
         defaultWireRoutingStyle,
@@ -1900,6 +1902,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       await appSettingsStorage.setAIModel(model);
       res.json({ aiModel: model });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Empty clears it: AI Wire then follows the main AI model.
+  app.put("/api/admin/settings/ai-wire-model", isAdmin, async (req, res) => {
+    try {
+      const model = String(req.body.model ?? "").trim();
+      await appSettingsStorage.setAIWireModel(model);
+      res.json({ aiWireModel: model });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

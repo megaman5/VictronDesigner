@@ -148,7 +148,26 @@ describe('Benchmark runner', () => {
     stubProvider('I am afraid I cannot do that');
     const summary = await runBenchmark({ suiteId: 'core-designs', model: 'gpt-5.4' });
     expect(summary.results.every(r => !r.success)).toBe(true);
-    expect(summary.results[0].errorMessage).toMatch(/No JSON object/);
+    expect(summary.results[0].errorMessage).toMatch(/invalid or incomplete JSON/);
+  });
+
+  it('refuses an empty design instead of scoring it', async () => {
+    // No parts means no issues, which the validator alone would score ~90.
+    stubProvider(JSON.stringify({ components: [], wires: [] }));
+    const summary = await runBenchmark({ suiteId: 'core-designs', model: 'gpt-5.4' });
+    expect(summary.results.every(r => !r.success && r.score === null)).toBe(true);
+    expect(summary.results[0].errorMessage).toMatch(/invalid design structure/);
+  });
+
+  it('says a reply cut off at the output limit ran out of tokens', async () => {
+    vi.spyOn(PROVIDERS.openai, 'chat').mockResolvedValue({
+      text: '{"components": [{"id": "b1", "type": "batt',
+      usage: { inputTokens: 100, outputTokens: 32000, reasoningTokens: 31000 },
+      samplingApplied: false,
+      raw: { choices: [{ finish_reason: 'length' }] },
+    } as any);
+    const summary = await runBenchmark({ suiteId: 'core-designs', model: 'gpt-5.4' });
+    expect(summary.results[0].errorMessage).toMatch(/Ran out of output tokens \(32000, 31000 of them reasoning\)/);
   });
 
   it('reports null cost for an unpriced model instead of zero', async () => {
@@ -263,5 +282,35 @@ describe('Iterative refinement', () => {
     });
     const first = summary.results[0];
     expect(first.score).toBe(Math.max(...first.scorePath));
+  });
+
+  it('keeps the design so far when a later pass is unparseable, as production does', async () => {
+    let call = 0;
+    vi.spyOn(PROVIDERS.openai, 'chat').mockImplementation(async () => ({
+      text: ++call === 1 ? design() : 'not json at all',
+      usage: { inputTokens: 10, outputTokens: 10 },
+      samplingApplied: false,
+    }));
+    const summary = await runBenchmark({
+      suiteId: 'core-designs', caseIds: ['van-12v'], model: 'gpt-5.4', iterations: 3, targetScore: 101,
+    });
+    const r = summary.results[0];
+    expect(r.success).toBe(true);
+    expect(r.score).not.toBeNull();
+    expect(r.stopReason).toBe('invalid-provider-output');
+  });
+
+  it('retries a first pass that was unparseable', async () => {
+    let call = 0;
+    vi.spyOn(PROVIDERS.openai, 'chat').mockImplementation(async () => ({
+      text: ++call === 1 ? 'not json at all' : design(),
+      usage: { inputTokens: 10, outputTokens: 10 },
+      samplingApplied: false,
+    }));
+    const summary = await runBenchmark({
+      suiteId: 'core-designs', caseIds: ['van-12v'], model: 'gpt-5.4', iterations: 2, targetScore: 101,
+    });
+    expect(summary.results[0].success).toBe(true);
+    expect(summary.results[0].scorePath).toHaveLength(1);
   });
 });
