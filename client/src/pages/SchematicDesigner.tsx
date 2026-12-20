@@ -43,6 +43,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { trackAction } from "@/lib/tracking";
 import { getDefaultWireLength } from "@/lib/wire-length-defaults";
+import { snapPosition } from "@/lib/canvas-placement";
 import { calculateWireSize, type WireGaugeFormat, type LengthUnit } from "@/lib/wire-calculator";
 import { type WireRoutingStyle, type WireRoutingOptions, DEFAULT_WIRE_ROUTING_OPTIONS, WIRE_ROUTING_STYLES, normalizeRoutingOptions } from "@/lib/wire-routing";
 
@@ -1632,14 +1633,12 @@ export default function SchematicDesigner() {
       // Snapshot the definition's terminals/dimensions into the instance's
       // properties so the placed part keeps working even if the definition
       // is later edited or deleted (see docs/custom-components-design.md).
-      const snap = (v: number) => Math.round(v / 20) * 20;
       const definition = draggedCustomDefinition;
       const newComponent: SchematicComponent = {
         id: `comp-${Date.now()}`,
         type: "custom",
         name: definition.name,
-        x: snap(x),
-        y: snap(y),
+        ...snapPosition(x, y),
         properties: toPlacedProperties(definition),
       };
       setComponents(prev => [...prev, newComponent]);
@@ -1694,8 +1693,7 @@ export default function SchematicDesigner() {
       id: `comp-${Date.now()}`,
       type: draggedComponentType,
       name: draggedComponentType.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '),
-      x,
-      y,
+      ...snapPosition(x, y),
       properties: getDefaultProperties(draggedComponentType),
     };
 
