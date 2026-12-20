@@ -695,8 +695,8 @@ Benchmarks behind the first mix (4 passes, 2 repeats, p50 time, cost per design)
 
 | model (thinking) | full designs | time | cost | AI Wire |
 |---|---|---|---|---|
-| gemini-4-hydrogen (default, main) | 80-84 | ~60s | $0.13 | 91.0 |
-| gemini-4-hydrogen (low) | 81.1 | 22s | $0.057 | 91.0 |
+| gemini-4-hydrogen (default) | 80-84 | ~60s | $0.13 | 91.0 |
+| gemini-4-hydrogen (low, main since Dec 20) | 81.1 | 22s | $0.057 | 91.0 |
 | gemini-4-helium (low) | 82.2 | 19s | $0.055 | 92.3 |
 | gemini-4-helium (medium) | 83.4 | 32s | $0.089 | 92.3 |
 | qwen/qwen4-35b-a3b (medium) | 83.9 | 29s | $0.003 | 92.3 |
