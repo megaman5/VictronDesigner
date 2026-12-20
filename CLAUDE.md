@@ -674,6 +674,35 @@ Required for full functionality:
 
 ## Recent Changes
 
+**Model mix: trial models on real requests** (Dec 20) - Admin Settings ->
+"Model Mix" gives trial models a percentage of full designs or AI Wire; the
+main model keeps at least 20%. `server/ai/model-mix.ts` picks at random per
+request, and the table under it compares them (passed checks, backup needed,
+score, time, cost) over 30 days.
+
+- Only requests made while a mix is on are compared (`aiRouting.mixArm` in the
+  log), each credited to the model it was *assigned*, even when the backup answered.
+- A trial model needs a price and an API key. If it errors, even with a 400,
+  the backup takes over.
+- Setting `ai_model_mix` in `app_settings`; empty lists turn it off.
+- Adding a candidate: price in `pricing.ts`, benchmark it at two thinking
+  levels, put the better one in `MODEL_REQUEST_PROFILES`.
+
+Benchmarks behind the first mix (4 passes, 2 repeats, p50 time, cost per design):
+
+| model (thinking) | full designs | time | cost | AI Wire |
+|---|---|---|---|---|
+| gemini-4-hydrogen (default, main) | 80-84 | ~60s | $0.13 | 91.0 |
+| gemini-4-hydrogen (low) | 81.1 | 22s | $0.057 | 91.0 |
+| gemini-4-helium (low) | 82.2 | 19s | $0.055 | 92.3 |
+| gemini-4-helium (medium) | 83.4 | 32s | $0.089 | 92.3 |
+| qwen/qwen4-35b-a3b (medium) | 83.9 | 29s | $0.003 | 92.3 |
+| anthropic/claude-sonnet-5.5 (medium) | 81.2 | 54s | $0.095 | 86.6 |
+| anthropic/claude-haiku-5.5 (default) | 69.3 | 109s | $0.015 | 91.4 |
+| openai/gpt-6-luna (default) | 58.8 | 59s | $0.006 | 85.4 |
+| deepseek-v4.1-flash-1214 (medium) | 79.9, 9/10 finished | 105s | $0.02 | 88.8 |
+| x-ai/grok-4.7 (low) | 3/10 finished | 180s | - | 92.1 |
+
 **AI repairs send edits, not whole designs** (Oct 26) - after the first pass,
 the AI replies with an edit list (add/remove/move/update a part or wire,
 `server/ai/design-edits.ts`) applied to the best design so far; untouched parts

@@ -67,6 +67,10 @@ const MODEL_REQUEST_PROFILES: Record<string, ModelRequestProfile> = {
   // medium 83 (~32s, ~$0.09).
   "gemini-4-helium": { reasoningEffort: "low" },
   "gemini-helium": { reasoningEffort: "low" },
+  // Same test: at their defaults Qwen ran out of output on 5 of 10 designs and
+  // Sonnet scored 73 in ~104s. At medium: Qwen 84 in ~29s, Sonnet 81 in ~54s.
+  "qwen/qwen4-35b-a3b": { reasoningEffort: "medium" },
+  "anthropic/claude-sonnet-5.5": { reasoningEffort: "medium" },
 };
 
 export function modelRequestProfile(model: string): ModelRequestProfile {
