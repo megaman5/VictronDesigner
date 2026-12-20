@@ -31,7 +31,7 @@ export function aiReviewStopDescription(reason?: string): string {
   const descriptions: Record<string, string> = {
     'clarification-required': 'Paste the external project details or describe a change to this canvas.',
     'fixed-equipment-needs-review': 'The fixed equipment needs a user change before wiring can pass review.',
-    'unsupported-calculations': 'Some calculations need equipment specifications or manual review.',
+    'unsupported-calculations': 'Some calculations need equipment details that are not in the design.',
     'no-progress': 'Correction attempts stopped making progress.',
     'repeated-candidate': 'Correction attempts repeated the same result.',
     'layout-needs-review': 'The layout needs review.',

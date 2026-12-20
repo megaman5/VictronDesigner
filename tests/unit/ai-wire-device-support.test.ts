@@ -56,7 +56,7 @@ describe('AI Wire supported hardware regressions',()=>{
     for(const id of ['x1p','x1n']) {expect(r.wires[id].status).toBe('known');expect(r.wires[id].currentA).toBeCloseTo(50);}
     expect(r.wires.n01.status).not.toBe('known');expect(r.wires.n01.reason).toContain('32 isolated charging allocations');
   });
-  it('keeps converter-fed FETs explicit for manual review, including shared MPPT charging',()=>{
+  it('keeps converter-fed FETs explicitly uncalculated, including shared MPPT charging',()=>{
     const {components,wires}=fetCircuit();
     const converter=components.find(c=>c.id==='alt')!;
     converter.type='orion-dc-dc';converter.properties={inputVoltage:12,outputVoltage:12,amps:30};
@@ -66,7 +66,7 @@ describe('AI Wire supported hardware regressions',()=>{
       const parts=solar?[...components,c('mppt','mppt',{maxCurrent:50})]:components;
       const edges=solar?[...wires,w('mppt-p','mppt','starter','batt-positive','positive'),w('mppt-n','mppt','n','batt-negative','neg-6')]:wires;
       const r=analyze(parts,edges);
-      expect(r.components.fet.status).toBe('unsupported');expect(r.components.fet.reason).toContain('converter-fed isolators need manual review');
+      expect(r.components.fet.status).toBe('unsupported');expect(r.components.fet.reason).toContain('fed by a DC-DC converter cannot be calculated yet');
       expect(r.wires['starter-n'].status).not.toBe('known');
       expect(r.wires.input.status).not.toBe('known');
     }

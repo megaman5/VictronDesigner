@@ -192,7 +192,8 @@ export function requiredPropertiesFragment(): string {
     // left its own output wire un-sized.
     '- orion-dc-dc / blue-smart-charger / alternator: {"amps": <A, e.g. 12-50>}',
     '- blue-smart-charger: also declare properties.acInputAmps from the nameplate/datasheet; amps is the DC output current, not the AC input current.',
-    '- lynx-distributor / lynx-class-t-power-in / lynx-shunt: declare properties.fuseRating in amps, not just the component name: the fuse selected for a new design, or the verified installed rating already on the canvas. A fuse holder does not include a fuse. If branch fuses differ, list their selected or installed ratings in recommendations for manual coordination review; a shared rating does not verify them.',
+    '- lynx-distributor / lynx-class-t-power-in / lynx-shunt: declare properties.fuseRating in amps, not just the component name: the fuse selected for a new design, or the verified installed rating already on the canvas. A fuse holder does not include a fuse. On lynx-distributor and lynx-class-t-power-in also declare each used slot: properties.fuseRatings = {"fuse-1": <A>, "fuse-2": <A>}. Each slot\'s fuse must be at least its circuit current and no bigger than its cable can take. MEGA fuses start at 40A, so a Cerbo or other tiny load needs a small blade fuse from a bus bar, not a Lynx slot.',
+    '- Every charger output cable (mppt, orion-dc-dc, blue-smart-charger) needs its own fuse or breaker between it and the battery bus, sized to about 125% of the charger\'s output and within the cable ampacity. A large main battery fuse does not protect a thin charger cable.',
     '- Solar panel Isc and Voc, when provided, must come from the datasheet and be at least Imp and Vmp respectively. Do not invent manufacturer ratings; missing verified values must remain explicit review items.',
     '- cyrix-ct / argofet: {"amps": <A, the combiner\'s own rated capacity, e.g. 100-160>}',
     "",

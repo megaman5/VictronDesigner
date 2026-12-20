@@ -52,7 +52,7 @@ it('models two Class-T fused ports and never treats the main bus as battery prot
  const bad=validateDesign(parts as any,[w('p','b','positive','ct','main-positive')] as any,12);
  expect(bad.issues.some(i=>/Unfused battery cable/.test(i.message))).toBe(true);
  const review=buildDesignReview({components:parts,wires:[w('p','b','positive','ct','fuse-1')],systemVoltage:12},good);
- expect(review.issues.some(i=>i.ruleId==='lynx.fuse-manual-review')).toBe(true);
+ expect(review.issues.some(i=>/manual/.test(i.ruleId))).toBe(false);
 });
 it('separates bolted module busbars from fused-port cables and their shopping list',()=>{
  const parts=[c('ct','lynx-class-t-power-in',{fuseRating:225}),c('d','lynx-distributor'),c('b','battery',{voltage:12})];
