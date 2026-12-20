@@ -40,6 +40,17 @@ describe('charger cables are protected from the battery', () => {
     const components = [battery(), c('f', 'fuse', { fuseRating: 40 }), c('m', 'mppt', { maxCurrent: 30 })];
     expect(rule(review(components, [w('1', 'm', 'batt-positive', 'f', 'out', '8 AWG'), w('2', 'b', 'positive', 'f', 'out')]), 'protection.charger-branch')).toHaveLength(1);
   });
+  it('reports a battery on the same Lynx slot stud, which the slot fuse does not separate', () => {
+    const components = [battery(), c('l', 'lynx-distributor', { fuseRating: 80 }), c('m', 'mppt', { maxCurrent: 30 })];
+    const charger = w('1', 'm', 'batt-positive', 'l', 'fuse-1', '8 AWG');
+    const issues = (slot: string) => rule(review(components, [charger, w('2', 'b', 'positive', 'l', slot, '4/0 AWG')]), 'protection.charger-branch');
+    expect(issues('fuse-1')).toHaveLength(1);
+    expect(issues('fuse-2')).toEqual([]);
+    expect(issues('main-positive')).toEqual([]);
+  });
+  it('does not crash on a charger cable to a part that no longer exists', () => {
+    expect(() => review([battery(), c('m', 'mppt', { maxCurrent: 30 })], [w('1', 'm', 'batt-positive', 'gone', 'pos-1', '8 AWG')])).not.toThrow();
+  });
   it('allows the next standard size up to 150% of the cable rating', () => {
     expect(largestProtectingRating(120)).toBe(125);
     expect(largestProtectingRating(25, [40, 60])).toBe(25);

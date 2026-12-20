@@ -137,8 +137,11 @@ function chargerBranchIssues(input: Input, options: AnalysisOptions): Protection
       return (type === 'mppt' && terminal === 'batt-positive') || (type === 'orion-dc-dc' && terminal === 'output-positive') || (type === 'blue-smart-charger' && terminal === 'dc-positive');
     });
     const ampacity = ampacityOf(wire, options);
-    // A missing gauge is reported on the wire; a cable on a Lynx fuse slot is checked with that slot.
-    if (!end || !ampacity || isLynxFusedPort(byId.get(end[2])!.type, end[3]) && byId.get(end[2])!.type.startsWith('lynx-')) continue;
+    const far = end && byId.get(end[2]);
+    // A missing gauge, or a wire to a part that is gone, is reported on the wire.
+    if (!end || !far || !ampacity) continue;
+    // A Lynx slot fuse is checked with its slot, but protects nothing from a battery on the same stud.
+    const onLynxSlot = far.type.startsWith('lynx-') && isLynxFusedPort(far.type, end[3]);
     const limit = largestProtectingRating(ampacity);
     const seen = new Set<string>();
     let unprotected = false, smallest = Infinity;
@@ -152,14 +155,14 @@ function chargerBranchIssues(input: Input, options: AnalysisOptions): Protection
       if (c.type === 'battery') { unprotected = true; smallest = Math.min(smallest, smallestHere); continue; }
       if (!conductsDC(c) && c.type !== 'cyrix-ct') continue;
       for (const edge of edges.get(id) ?? []) {
-        if (edge.wire.id === wire.id) continue;
+        if (edge.wire.id === wire.id || (onLynxSlot && i === 0 && edge.here !== end[3])) continue;
         const rating = protection(c, terminal, edge.here);
         if (rating !== undefined && rating <= limit) continue;
         queue.push({ id: edge.there, terminal: edge.thereTerminal, smallestHere: Math.min(smallestHere, rating ?? Infinity) });
       }
     }
     if (!unprotected) continue;
-    const charger = byId.get(end[0])!, far = byId.get(end[2])!, name = charger.name || charger.id;
+    const charger = byId.get(end[0])!, name = charger.name || charger.id;
     const output = Number(charger.type === 'mppt' ? charger.properties?.maxCurrent ?? charger.properties?.amps : charger.properties?.amps ?? charger.properties?.maxCurrent);
     const size = output > 0 ? STANDARD_RATINGS.find(r => r >= output * 1.25 && r <= limit) ?? STANDARD_RATINGS.find(r => r >= output && r <= limit) : undefined;
     const add = `${size ? `${size}A fuse or breaker` : `fuse or breaker of at most ${limit}A`}`;
