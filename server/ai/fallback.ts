@@ -74,6 +74,8 @@ export class AISession {
   usedFallback = false;
   /** Set while a model mix is on: whether this request got the main model or a trial one. */
   mixArm?: MixArm;
+  /** Set once the run has a usable design, which the user gets if time runs out. */
+  hasDraft = false;
   signal?: AbortSignal;
   /** Epoch ms when the whole run ends; lets the session keep time for the backup. */
   deadline?: number;
@@ -197,9 +199,10 @@ export class AISession {
     const timeoutMs = Math.min(body.stream ? AI_REQUEST_IDLE_TIMEOUT_MS : AI_COMPLETION_TIMEOUT_MS, primaryShare ?? Infinity);
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The idle timer restarts on every chunk, so a trial model that thinks out
-    // loud until the run ends would leave the user with nothing. Cap its total.
+    // loud until the run ends would leave the user with nothing. Cap its total,
+    // unless there is a draft to return: then it gets the same time as the main.
     let outOfTime = false;
-    const totalTimer = body.stream && this.mixArm === "trial" && primaryShare !== undefined
+    const totalTimer = body.stream && this.mixArm === "trial" && !this.hasDraft && primaryShare !== undefined
       ? setTimeout(() => { outOfTime = true; idle.abort(); }, primaryShare) : undefined;
     totalTimer?.unref?.();
     const stopTimers = () => { clearTimeout(timer); clearTimeout(totalTimer); };
@@ -241,6 +244,8 @@ export class AISession {
               touch();
               yield chunk;
             }
+            // The SDK ends an aborted stream quietly instead of throwing.
+            if (idle.signal.aborted) throw new APIUserAbortError();
           } catch (error) { throw classifyError(error); }
           finally { stopTimers(); attempt.durationMs = Date.now() - started; }
         })();

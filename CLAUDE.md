@@ -685,7 +685,7 @@ score, time, cost) over 30 days.
 - A trial model needs a price and an API key. If it errors, even with a 400,
   stalls past its time or sends an unreadable design, the backup takes over.
 - Requests with a picture always use the main model (not every trial can see).
-- Changing a task's mix restarts its comparison (`since` in the setting). A
+- Changing a task's mix or main model restarts its comparison (`since` in the setting). A
   changed thinking level does not: remove and re-add the model to restart.
 - Setting `ai_model_mix` in `app_settings`; empty lists turn it off.
 - Adding a candidate: price in `pricing.ts`, benchmark it at two thinking

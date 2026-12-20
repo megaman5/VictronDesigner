@@ -2,7 +2,6 @@ import { z } from "zod";
 import { aiRequestOutcome } from "../../shared/ai-request-outcome";
 import { hasKeyForModel } from "./model-client";
 import { isPriced } from "./pricing";
-import { inferProvider } from "./providers";
 
 /**
  * Shares real requests between the main model and a few trial models, so they
@@ -57,8 +56,9 @@ export function validateMix(input: unknown): { mix: ModelMix } | { error: string
       // Spending caps count an unpriced request as unknown, so it would be free
       // to the user's allowance but not to us.
       if (!isPriced(model)) return { error: `${model} has no price yet. Add it to server/ai/pricing.ts first` };
-      if (!model.includes("/") && !["openai", "gemini"].includes(inferProvider(model))) {
-        return { error: `${model} needs its vendor in front, like anthropic/${model}` };
+      // Any other bare name would be sent to OpenAI, which does not serve it.
+      if (!model.includes("/") && !/^(gpt-|o1|o3|gemini-)/.test(model)) {
+        return { error: `${model} needs its vendor in front, like vendor/${model}` };
       }
       if (!hasKeyForModel(model)) return { error: `No API key is set up for ${model}` };
     }
@@ -67,14 +67,16 @@ export function validateMix(input: unknown): { mix: ModelMix } | { error: string
 }
 
 /**
- * Restarts a task's comparison when its mix changes: a model added later would
- * otherwise be judged against weeks of requests it never had a chance at.
+ * Restarts a task's comparison when its mix or main model changes: a model
+ * added later would otherwise be judged against weeks of requests it never had
+ * a chance at.
  * Turning a mix off keeps the date, so its results stay readable.
  */
-export function withStartDates(next: ModelMix, previous: ModelMix, now = new Date()): ModelMix {
+export function withStartDates(next: ModelMix, previous: ModelMix, mainChanged: MixTask[] = [], now = new Date()): ModelMix {
   const since = { ...previous.since };
   for (const task of ["design", "wire"] as const) {
-    if (next[task].length && JSON.stringify(next[task]) !== JSON.stringify(previous[task])) since[task] = now.toISOString();
+    const changed = mainChanged.includes(task) || JSON.stringify(next[task]) !== JSON.stringify(previous[task]);
+    if (next[task].length && changed) since[task] = now.toISOString();
   }
   return { design: next.design, wire: next.wire, since };
 }

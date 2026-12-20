@@ -41,6 +41,7 @@ describe("validateMix", () => {
     expect(error([{ model: "made-up/model", percent: 10 }])).toMatch(/no price/);
     expect(error([{ model: "gpt-5.4", percent: 10 }])).toMatch(/No API key/);
     expect(error([{ model: "claude-sonnet-5", percent: 10 }])).toMatch(/needs its vendor/);
+    expect(error([{ model: "kimi-k3", percent: 10 }])).toMatch(/needs its vendor/);
     expect(error([{ model: "gemini-4-helium", percent: 81 }])).toMatch(/at most 80%/);
     expect(error([list[0], list[0]])).toMatch(/twice/);
     expect(error([{ model: "gemini-4-helium", percent: 0 }])).toMatch(/at least 1%/);
@@ -78,7 +79,7 @@ it("cuts off a trial model that thinks until time runs out, so the backup still 
       await new Promise(resolve => setTimeout(resolve, 5_000));
       yield { choices: [{ delta: {} }] };
     }
-    throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    // Like the real SDK, an aborted stream just ends.
   })());
   create.mockResolvedValueOnce((async function* () { yield answer; })());
   const session = new AISession("qwen/qwen4-35b-a3b");
@@ -92,12 +93,28 @@ it("cuts off a trial model that thinks until time runs out, so the backup still 
   expect(session.metadata.aiRouting.primaryFailure).toMatch(/still working when time ran out/);
 });
 
+it("lets a trial model with a draft use the whole run, as the main model can", async () => {
+  vi.useFakeTimers();
+  create.mockResolvedValueOnce((async function* () {
+    for (let i = 0; i < 50; i++) { await new Promise(resolve => setTimeout(resolve, 5_000)); yield { choices: [{ delta: { content: "x" } }] }; }
+  })());
+  const session = new AISession("qwen/qwen4-35b-a3b");
+  session.mixArm = "trial";
+  session.hasDraft = true;
+  session.deadline = Date.now() + 280_000;
+  const done = (async () => { for await (const _ of await session.create({ model: "x", messages: [], stream: true })); })();
+  await vi.advanceTimersByTimeAsync(250_000);
+  await done;
+  expect(session.usedFallback).toBe(false);
+});
+
 describe("withStartDates", () => {
   const now = new Date("2026-12-20T12:00:00Z");
   it("restarts only the task that changed, and keeps the date when a mix is turned off", () => {
     const old = { design: list, wire: list, since: { design: "2026-12-01", wire: "2026-12-01" } };
-    expect(withStartDates({ design: [list[0]], wire: list }, old, now).since).toEqual({ design: now.toISOString(), wire: "2026-12-01" });
-    expect(withStartDates({ design: [], wire: [] }, old, now).since).toEqual(old.since);
+    expect(withStartDates({ design: [list[0]], wire: list }, old, [], now).since).toEqual({ design: now.toISOString(), wire: "2026-12-01" });
+    expect(withStartDates(old, old, ["wire"], now).since).toEqual({ design: "2026-12-01", wire: now.toISOString() });
+    expect(withStartDates({ design: [], wire: [] }, old, [], now).since).toEqual(old.since);
   });
 });
 

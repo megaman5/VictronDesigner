@@ -1387,6 +1387,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             visualFeedback,
             producedByBackup: aiSession!.usedFallback,
           };
+          aiSession!.hasDraft = true;
         }
 
         annotateCandidate(bestDesign, requirementContext);

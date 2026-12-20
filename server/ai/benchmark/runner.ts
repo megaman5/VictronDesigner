@@ -271,6 +271,8 @@ async function runCase(args: {
       if (blockers.length) return { ...base, durationMs: Date.now() - started, stopReason: "preflight-blocked", errorMessage: blockers.map(b => b.message).join(" "), diagnostics: blockers };
     }
 
+    // Reported only when no pass produces a design; a recovered pass stays in diagnostics.
+    let unusableReply: string | undefined;
     for (let pass = 1; pass <= args.iterations; pass++) {
       if (args.signal?.aborted) throw new Error("Benchmark aborted");
       used = pass; base.iterationsUsed = used;
@@ -332,7 +334,7 @@ async function runCase(args: {
             : err.message;
           diagnostics.push({ pass, durationMs: Date.now() - passStarted, servedModel: response.servedModel, finishReason, usage: response.usage, error: message });
           base.diagnostics = diagnostics;
-          base.errorMessage = message;
+          unusableReply = message;
           // Same as production: a bad later round keeps the best design so far,
           // a bad first round is retried while budget remains.
           if (best) { base.stopReason = "invalid-provider-output"; break; }
@@ -390,7 +392,7 @@ async function runCase(args: {
       editFeedback = `${repairFeedback(best!.design)}\nUnmet fixture expectations: ${failedExpectations.join("; ") || "none"}`;
     }
 
-    if (!best) throw new Error(base.errorMessage ?? "No design produced");
+    if (!best) throw new Error(unusableReply ?? "No design produced");
 
     const usage = { inputTokens, outputTokens };
     base.inputTokens = inputTokens;

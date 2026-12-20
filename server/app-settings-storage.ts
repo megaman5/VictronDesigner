@@ -1,7 +1,7 @@
 import { db } from "./db";
 import { appSettings } from "@shared/schema";
 import { eq } from "drizzle-orm";
-import { parseStoredMix, type ModelMix } from "./ai/model-mix";
+import { parseStoredMix, withStartDates, type ModelMix } from "./ai/model-mix";
 
 // Fallback when the ai_model setting is absent (a fresh database). Kept in
 // step with the configured default so a new deployment does not quietly run
@@ -41,7 +41,7 @@ class AppSettingsStorage {
   }
 
   async setAIModel(model: string): Promise<void> {
-    await this.set("ai_model", model);
+    await this.changeMainModel("ai_model", model);
   }
 
   // AI Wire (wiring parts already on the canvas) can use its own model. A
@@ -58,7 +58,18 @@ class AppSettingsStorage {
   }
 
   async setAIWireModel(model: string): Promise<void> {
-    await this.set("ai_wire_model", model);
+    await this.changeMainModel("ai_wire_model", model);
+  }
+
+  /** Saves a main model and restarts the comparison of each task it changes. */
+  private async changeMainModel(key: "ai_model" | "ai_wire_model", model: string): Promise<void> {
+    const mains = () => Promise.all([this.getAIModel(), this.getAIWireModel()]);
+    const before = await mains();
+    await this.set(key, model);
+    const after = await mains();
+    const changed = (["design", "wire"] as const).filter((_, index) => before[index] !== after[index]);
+    const mix = await this.getModelMix();
+    if (changed.some(task => mix[task].length)) await this.setModelMix(withStartDates(mix, mix, changed));
   }
 
   // Trial models that share real requests with the main ones (server/ai/model-mix.ts).

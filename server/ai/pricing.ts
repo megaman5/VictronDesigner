@@ -122,7 +122,6 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   "openai/gpt-6-luna": { inputPerMTok: 0.1, outputPerMTok: 0.5 },
   "x-ai/grok-4.7": { inputPerMTok: 2, outputPerMTok: 6 },
   "anthropic/claude-sonnet-5.5": { inputPerMTok: 2, outputPerMTok: 10 },
-  // Anthropic charges 5x once a prompt passes 100k tokens.
   // Prompts over 100k tokens cost 5x, but ours stay far below that. Not modelled,
   // because the multiplier is applied to a whole request's passes added together.
   "anthropic/claude-haiku-5.5": { inputPerMTok: 0.1, outputPerMTok: 0.5 },

@@ -123,7 +123,7 @@ export function ModelMixCard({ initialMix, mainModels }: ModelMixCardProps) {
 
         <div className="space-y-2">
           <h3 className="text-sm font-medium">Results on real requests (last 30 days)</h3>
-          <p className="text-sm text-muted-foreground">Changing a mix starts its comparison again, so every model is judged on the same period. Time and cost include the backup model when it had to step in.</p>
+          <p className="text-sm text-muted-foreground">Changing a mix or its main model starts the comparison again, so every model is judged on the same period. Time and cost include the backup model when it had to step in.</p>
           {comparison.isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
           {comparison.isError && <p className="text-sm text-destructive">Could not load the comparison.</p>}
           {comparison.data && !comparison.data.models.length && <p className="text-sm text-muted-foreground">No requests yet. Results appear once a mix is saved and people use AI.</p>}
