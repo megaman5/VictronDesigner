@@ -8,7 +8,7 @@ import { SchematicComponent } from "./SchematicComponent";
 import type { SchematicComponent as SchematicComponentType, Wire } from "@shared/schema";
 import { Terminal, getTerminalPosition, getTerminalOrientation, findClosestTerminal, getComponentTerminals, getComponentDimensions } from "@/lib/terminal-config";
 import { snapPointToGrid, calculateRoute, GRID_SIZE, type Obstacle, type WireRoutingStyle, type WireRoutingOptions, type WireDirectionBias, DEFAULT_WIRE_ROUTING_OPTIONS, WIRE_ROUTING_STYLES } from "@/lib/wire-routing";
-import { constrainDragDelta } from "@/lib/canvas-placement";
+import { constrainDragDelta, snapDragDelta } from "@/lib/canvas-placement";
 import { computeBusbarTerminalOverrides } from "@/lib/busbar-ordering";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -242,8 +242,8 @@ export function SchematicCanvas({
       const x = (e.clientX - rect.left + scrollLeft) / (zoom / 100);
       const y = (e.clientY - rect.top + scrollTop) / (zoom / 100);
 
-      const delta = constrainDragDelta(Array.from(draggedComponentPositions.values()),
-        x - dragOffset.x - dragStartPos.x, y - dragOffset.y - dragStartPos.y);
+      const snapped = snapDragDelta(dragStartPos, x - dragOffset.x - dragStartPos.x, y - dragOffset.y - dragStartPos.y);
+      const delta = constrainDragDelta(Array.from(draggedComponentPositions.values()), snapped.x, snapped.y);
       setDragPreviewPos({ x: dragStartPos.x + delta.x, y: dragStartPos.y + delta.y });
     }
   };
@@ -266,8 +266,9 @@ export function SchematicCanvas({
       // Component being repositioned - account for cursor offset
       const newX = dropX - dragOffset.x;
       const newY = dropY - dragOffset.y;
+      const snapped = snapDragDelta(dragStartPos, newX - dragStartPos.x, newY - dragStartPos.y);
       const { x: deltaX, y: deltaY } = constrainDragDelta(
-        Array.from(draggedComponentPositions.values()), newX - dragStartPos.x, newY - dragStartPos.y);
+        Array.from(draggedComponentPositions.values()), snapped.x, snapped.y);
 
       onEditStart?.("move components");
       // If the dragged component is part of a selection, move all selected components
