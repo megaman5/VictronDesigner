@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { appSettings } from "@shared/schema";
 import { eq } from "drizzle-orm";
+import { parseStoredMix, type ModelMix } from "./ai/model-mix";
 
 // Fallback when the ai_model setting is absent (a fresh database). Kept in
 // step with the configured default so a new deployment does not quietly run
@@ -58,6 +59,15 @@ class AppSettingsStorage {
 
   async setAIWireModel(model: string): Promise<void> {
     await this.set("ai_wire_model", model);
+  }
+
+  // Trial models that share real requests with the main ones (server/ai/model-mix.ts).
+  async getModelMix(): Promise<ModelMix> {
+    return parseStoredMix(await this.get("ai_model_mix"));
+  }
+
+  async setModelMix(mix: ModelMix): Promise<void> {
+    await this.set("ai_model_mix", JSON.stringify(mix));
   }
 
   // Per-user disclaimer acceptance (stores the accepted version string).

@@ -56,7 +56,7 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   "claude-opus-4-8": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-7": { inputPerMTok: 5, outputPerMTok: 25 },
   "claude-opus-4-6": { inputPerMTok: 5, outputPerMTok: 25 },
-  "claude-sonnet-5": { inputPerMTok: 3, outputPerMTok: 15 },
+  "claude-sonnet-5": { inputPerMTok: 2, outputPerMTok: 10 }, // Anthropic pricing page, checked 2026-12-20
   "claude-sonnet-4-6": { inputPerMTok: 3, outputPerMTok: 15 },
   "claude-haiku-4-5": { inputPerMTok: 1, outputPerMTok: 5 },
 
@@ -90,7 +90,7 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   // cover the bare ids. ---
   "grok-4.6": { inputPerMTok: 2, outputPerMTok: 6 },
   "grok-4.5": { inputPerMTok: 2, outputPerMTok: 6 },
-  "kimi-k3": { inputPerMTok: 3, outputPerMTok: 15 },
+  "kimi-k3": { inputPerMTok: 0.192, outputPerMTok: 15.9 }, // checked 2026-12-20
   "qwen3.8-max": { inputPerMTok: 2, outputPerMTok: 6 },
   "mistral-medium-3-5": { inputPerMTok: 1.5, outputPerMTok: 7.5 },
   "nova-premier-v1": { inputPerMTok: 2.5, outputPerMTok: 12.5 },
@@ -99,10 +99,10 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   // --- Google Gemini ---
   // 3.5/3.6 rates from OpenRouter's feed, checked 2026-08-31 (Google retired
   // gemini-2.5-flash for new API users that month).
-  // gemini-4-argon: OpenRouter feed, checked 2026-10-24.
-  "gemini-4-argon": { inputPerMTok: 2, outputPerMTok: 10 },
-  // gemini-4-carbon: OpenRouter feed, checked 2026-11-11.
-  "gemini-4-carbon": { inputPerMTok: 2, outputPerMTok: 10 },
+  // gemini-4-carbon: Google's pricing page, checked 2026-12-20 (it doubled).
+  // Argon is retired and served as Carbon, so it costs the same.
+  "gemini-4-argon": { inputPerMTok: 4, outputPerMTok: 20 },
+  "gemini-4-carbon": { inputPerMTok: 4, outputPerMTok: 20 },
   // gemini-4-hydrogen: OpenRouter feed, checked 2026-11-13.
   "gemini-4-hydrogen": { inputPerMTok: 1.5, outputPerMTok: 7.5 },
   // gemini-4-neon: OpenRouter feed, checked 2026-11-25.
@@ -115,7 +115,22 @@ export const MODEL_PRICING: Record<string, ModelPrice> = {
   "gpt-6.3-astra": { inputPerMTok: 8, outputPerMTok: 40 },
   // meta/muse-ember-1.1: OpenRouter feed, checked 2026-12-17.
   "meta/muse-ember-1.1": { inputPerMTok: 0.07, outputPerMTok: 0.35 },
-  "gemini-3.8-flash": { inputPerMTok: 0.75, outputPerMTok: 3.75 },
+  // Trial candidates from other vendors: OpenRouter feed, checked 2026-12-20.
+  "meta/muse-glimmer-1.5": { inputPerMTok: 0.3, outputPerMTok: 1.2 },
+  "qwen/qwen4-35b-a3b": { inputPerMTok: 0.02, outputPerMTok: 0.15 },
+  "deepseek/deepseek-v4.1-flash-1214": { inputPerMTok: 0.034, outputPerMTok: 0.6 },
+  "openai/gpt-6-luna": { inputPerMTok: 0.1, outputPerMTok: 0.5 },
+  "x-ai/grok-4.7": { inputPerMTok: 2, outputPerMTok: 6 },
+  "anthropic/claude-sonnet-5.5": { inputPerMTok: 2, outputPerMTok: 10 },
+  // Anthropic charges 5x once a prompt passes 100k tokens.
+  "anthropic/claude-haiku-5.5": { inputPerMTok: 0.1, outputPerMTok: 0.5, longContext: { thresholdTokens: 100_000, inputMultiplier: 5, outputMultiplier: 5 } },
+  // Google's pricing page, checked 2026-12-20: doubles on 2027-01-01. A getter
+  // so a server that is already running picks up the change on the day.
+  get "gemini-3.8-flash"() {
+    return Date.now() < Date.UTC(2027, 0, 1)
+      ? { inputPerMTok: 0.75, outputPerMTok: 3.75 }
+      : { inputPerMTok: 1.5, outputPerMTok: 7.5 };
+  },
   "gemini-3.7-flash": { inputPerMTok: 0.75, outputPerMTok: 3.75 },
   "gemini-3.6-flash": { inputPerMTok: 0.75, outputPerMTok: 3.75 },
   "gemini-3.5-flash": { inputPerMTok: 1.5, outputPerMTok: 9 },

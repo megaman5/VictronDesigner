@@ -2,6 +2,7 @@ import { db } from "./db";
 import { estimateCostUsd } from "./ai/pricing";
 import { notifyAIFailure } from "./ai/failure-alerts";
 import type { ModelUsage } from "./ai/fallback";
+import type { TrialRow } from "./ai/model-mix";
 
 // numeric() columns round-trip as strings in Drizzle; match how the benchmark
 // storage writes money so the two agree.
@@ -247,6 +248,26 @@ class ObservabilityStorage {
       .orderBy(desc(aiLogs.createdAt))
       .limit(limit)
       .offset(offset);
+  }
+
+  /** Requests made while a model mix was on, with only the fields the comparison needs. */
+  async getTrialRows(days: number): Promise<TrialRow[]> {
+    const routing = sql`${aiLogs.response}->'_debug'->'aiRouting'`;
+    const rows = await db.select({
+      action: aiLogs.action, userId: aiLogs.userId, success: aiLogs.success,
+      errorMessage: aiLogs.errorMessage, qualityScore: aiLogs.qualityScore,
+      durationMs: aiLogs.durationMs, costUsd: aiLogs.costUsd,
+      stopReason: sql<string | null>`${aiLogs.response}->>'stopReason'`,
+      abortCause: sql<string | null>`${aiLogs.response}->>'abortCause'`,
+      runStatus: sql<unknown>`${aiLogs.response}->'runStatus'`,
+      aiRouting: sql<TrialRow["aiRouting"]>`${routing}`,
+    })
+      .from(aiLogs)
+      .where(and(
+        gte(aiLogs.createdAt, new Date(Date.now() - days * 24 * 60 * 60 * 1000)),
+        sql`${routing}->>'mixArm' is not null`,
+      ));
+    return rows.map(row => ({ ...row, costUsd: row.costUsd === null ? null : Number(row.costUsd) }));
   }
 
   // Event logging

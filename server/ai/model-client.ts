@@ -62,6 +62,11 @@ export interface ModelRequestProfile {
  */
 const MODEL_REQUEST_PROFILES: Record<string, ModelRequestProfile> = {
   "meta/muse-ember-1.1": { reasoningEffort: "medium" },
+  // At its default effort Helium ran out of output on split-240v. Benchmarked
+  // 2026-12-20, 4 passes x2: low scored 82 (10/10 finished, ~19s, ~$0.06 each),
+  // medium 83 (~32s, ~$0.09).
+  "gemini-4-helium": { reasoningEffort: "low" },
+  "gemini-helium": { reasoningEffort: "low" },
 };
 
 export function modelRequestProfile(model: string): ModelRequestProfile {

@@ -23,6 +23,7 @@ import { validateDesign } from "./design-validator";
 import { renderSchematicToPNG, getVisualFeedback } from "./schematic-renderer";
 import { hasKeyForModel } from "./ai/model-client";
 import { AISession, canUseAIFallback, type FallbackEvent } from "./ai/fallback";
+import { pickModel, summarizeTrials, validateMix, type MixTask } from "./ai/model-mix";
 import { notifyAIFailure } from "./ai/failure-alerts";
 import { describeAIError, isPermanentAIError, setErrorMessage } from "./ai/errors";
 import { passport, isAdmin, isAuthenticated, type AuthUser } from "./auth";
@@ -134,7 +135,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Benchmarking, provider and skill admin API
   registerAIRoutes(app);
 
-  const getAIModel = () => appSettingsStorage.getAIModel();
+  // The model for one request: usually the main one, sometimes a trial model.
+  const pickAIModel = async (task: MixTask, needsVision = false) => {
+    const [main, mix] = await Promise.all([
+      task === "wire" ? appSettingsStorage.getAIWireModel() : appSettingsStorage.getAIModel(),
+      appSettingsStorage.getModelMix(),
+    ]);
+    return pickModel(mix[task], main, needsVision);
+  };
 
   // Authentication routes
   app.get("/auth/google", (req, res, next) => {
@@ -319,11 +327,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await getAIModel();
+      const assigned = await pickAIModel("design", Boolean(requirementContext.referenceImage));
+      aiModel = assigned.model;
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
         recordFallbackFailure(req, "generate-system", event);
       });
+      aiSession.mixArm = assigned.arm;
       aiSession.signal = runBudget.signal; aiSession.deadline = runBudget.deadline;
       const { prompt, systemVoltage = 12 }: AISystemRequest = req.body;
 
@@ -491,7 +501,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await appSettingsStorage.getAIWireModel();
+      const assigned = await pickAIModel("wire");
+      aiModel = assigned.model;
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
         recordFallbackFailure(req, "wire-components", event);
@@ -521,6 +532,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json(result);
       }
       const maxIterations = runBudget.maxIterations;
+      aiSession.mixArm = assigned.arm;
       aiSession.signal = runBudget.signal; aiSession.deadline = runBudget.deadline;
       const correctionTracker = new AICorrectionTracker();
       let correctionStopReason: string | undefined;
@@ -777,7 +789,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await getAIModel();
+      const assigned = await pickAIModel("design", Boolean(requirementContext.referenceImage));
+      aiModel = assigned.model;
       aiSession = new AISession(aiModel, event => {
         aiModel = event.model;
         recordFallbackFailure(req, "iterate-design", event);
@@ -794,6 +807,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const maxIterations = runBudget.maxIterations;
+      aiSession.mixArm = assigned.arm;
       aiSession.signal = runBudget.signal; aiSession.deadline = runBudget.deadline;
       let bestDesign: any = null;
       let stoppedForRepeatedCandidate = false;
@@ -1012,7 +1026,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const requirementContext = attemptContext = createRequirementContext(req.body);
       const runBudget = createAIRunBudget(res, req.body.maxIterations);
       requirementContext.abortCause = () => runBudget.abortCause() ?? aiSession?.metadata.aiRouting.abortCause ?? (aiSession?.metadata.aiRouting.failure ? "provider-error" : undefined);
-      aiModel = await getAIModel();
+      const assigned = await pickAIModel("design", Boolean(requirementContext.referenceImage));
+      aiModel = assigned.model;
       const {
         prompt,
         systemVoltage = 12,
@@ -1058,6 +1073,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       const maxIterations = runBudget.maxIterations;
+      aiSession.mixArm = assigned.arm;
       aiSession.signal = runBudget.signal; aiSession.deadline = runBudget.deadline;
       let bestDesign: any = null;
       let stoppedForRepeatedCandidate = false;
@@ -1874,15 +1890,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get overall stats
   app.get("/api/admin/settings", isAdmin, async (req, res) => {
     try {
-      const [aiModel, aiWireModel, wireRoutingSelectorEnabled, defaultWireRoutingStyle] = await Promise.all([
+      const [aiModel, aiWireModel, modelMix, wireRoutingSelectorEnabled, defaultWireRoutingStyle] = await Promise.all([
         appSettingsStorage.getAIModel(),
         appSettingsStorage.getAIWireModelSetting(),
+        appSettingsStorage.getModelMix(),
         appSettingsStorage.getWireRoutingSelectorEnabled(),
         appSettingsStorage.getDefaultWireRoutingStyle(),
       ]);
       res.json({
         aiModel,
         aiWireModel: aiWireModel ?? "",
+        modelMix,
         defaultAIModel: DEFAULT_AI_MODEL,
         wireRoutingSelectorEnabled,
         defaultWireRoutingStyle,
@@ -1913,6 +1931,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const model = String(req.body.model ?? "").trim();
       await appSettingsStorage.setAIWireModel(model);
       res.json({ aiWireModel: model });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/admin/settings/model-mix", isAdmin, async (req, res) => {
+    try {
+      const result = validateMix(req.body);
+      if ("error" in result) return res.status(400).json({ error: result.error });
+      await appSettingsStorage.setModelMix(result.mix);
+      res.json({ modelMix: result.mix });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // How the main and trial models did on real requests while a mix was on.
+  app.get("/api/admin/ai/model-comparison", isAdmin, async (req, res) => {
+    try {
+      const days = Math.min(Math.max(parseInt(req.query.days as string) || 30, 1), 365);
+      res.json({ days, models: summarizeTrials(await observabilityStorage.getTrialRows(days)) });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

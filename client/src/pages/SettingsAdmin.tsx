@@ -1,3 +1,4 @@
+import { ModelMixCard, type ModelMix } from "@/components/ModelMixCard";
 import { AdminLayout } from "@/components/AdminLayout";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
@@ -33,6 +34,7 @@ export default function SettingsAdmin() {
   const [defaultAIModel, setDefaultAIModel] = useState("");
   const [aiWireModel, setAIWireModel] = useState("");
   const [savingWire, setSavingWire] = useState(false);
+  const [modelMix, setModelMix] = useState<ModelMix>({ design: [], wire: [] });
   const [routingEnabled, setRoutingEnabled] = useState(true);
   const [defaultRoutingStyle, setDefaultRoutingStyle] = useState("orthogonal");
   const [routingStyleOptions, setRoutingStyleOptions] = useState<string[]>([]);
@@ -77,6 +79,7 @@ export default function SettingsAdmin() {
         setAIModel(data.aiModel || "");
         setDefaultAIModel(data.defaultAIModel || "");
         setAIWireModel(data.aiWireModel || "");
+        setModelMix(data.modelMix ?? { design: [], wire: [] });
         setRoutingEnabled(data.wireRoutingSelectorEnabled ?? true);
         setDefaultRoutingStyle(data.defaultWireRoutingStyle || "orthogonal");
         setRoutingStyleOptions(data.wireRoutingStyleOptions || []);
@@ -248,6 +251,8 @@ export default function SettingsAdmin() {
             </div>
           </CardContent>
         </Card>
+
+        <ModelMixCard initialMix={modelMix} mainModels={{ design: aiModel, wire: aiWireModel || aiModel }} />
 
         <Card className="mt-6">
           <CardHeader>

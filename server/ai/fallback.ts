@@ -7,6 +7,7 @@ import { clientForModel, hasKeyForModel, modelRequestProfile } from "./model-cli
 import { inferProvider } from "./providers";
 import { describeAIError, setErrorMessage } from "./errors";
 import { redactSecrets } from "./key-vault";
+import type { MixArm } from "./model-mix";
 
 // The backup is the production model again, thinking briefly. Every primary
 // failure in Oct 2026 was Gemini thinking past the idle limit, not an outage,
@@ -68,6 +69,8 @@ export class AISession {
   model: string;
   readonly primaryModel: string;
   usedFallback = false;
+  /** Set while a model mix is on: whether this request got the main model or a trial one. */
+  mixArm?: MixArm;
   signal?: AbortSignal;
   /** Epoch ms when the whole run ends; lets the session keep time for the backup. */
   deadline?: number;
@@ -88,7 +91,7 @@ export class AISession {
       provider: inferProvider(this.model),
       usageComplete: this.usageComplete,
       modelUsage: this.usage.map(row => ({ ...row })),
-      aiRouting: { primaryModel: this.primaryModel, servedModel: this.attempts.at(-1)?.servedModel ?? this.model, usedFallback: this.usedFallback, primaryFailure: this.primaryFailure, failure: this.lastError, fallbackProvider: inferProvider(AI_FALLBACK_MODEL), fallbackIsIndependent: inferProvider(AI_FALLBACK_MODEL) !== inferProvider(this.primaryModel), abortCause: this.signal?.reason?.abortCause ?? this.abortCause, attempts: this.attempts.map(row => ({ ...row })) },
+      aiRouting: { primaryModel: this.primaryModel, mixArm: this.mixArm, servedModel: this.attempts.at(-1)?.servedModel ?? this.model, usedFallback: this.usedFallback, primaryFailure: this.primaryFailure, failure: this.lastError, fallbackProvider: inferProvider(AI_FALLBACK_MODEL), fallbackIsIndependent: inferProvider(AI_FALLBACK_MODEL) !== inferProvider(this.primaryModel), abortCause: this.signal?.reason?.abortCause ?? this.abortCause, attempts: this.attempts.map(row => ({ ...row })) },
     };
   }
 
@@ -134,7 +137,10 @@ export class AISession {
   private switchToFallback(error: any): boolean {
     if (this.signal?.aborted) return false;
     if (this.deadline !== undefined && this.deadline - Date.now() < AI_FALLBACK_MIN_MS) return false;
-    if (this.usedFallback || !canUseAIFallback() || !shouldFallback(error)) return false;
+    if (this.usedFallback || !canUseAIFallback()) return false;
+    // A trial model refusing a request (a 400, say) is our experiment's problem,
+    // not the user's, so any provider error there goes to the backup.
+    if (!shouldFallback(error) && !(this.mixArm === "trial" && error?.status >= 400)) return false;
     this.primaryFailure = redactSecrets(describeAIError(error as any));
     this.model = AI_FALLBACK_MODEL;
     this.usedFallback = true;
