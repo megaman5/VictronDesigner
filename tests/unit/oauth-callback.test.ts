@@ -1,6 +1,6 @@
 /** @vitest-environment node */
 import express from 'express';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { handleOAuthCallbackError, oauthReturnPath } from '../../server/oauth-callback';
 
 it('redirects a failed token exchange to a recoverable sign-in page', async () => {
@@ -18,4 +18,22 @@ it('redirects a failed token exchange to a recoverable sign-in page', async () =
 it('only accepts a local return path', () => {
   expect(oauthReturnPath('/observability-admin?tab=errors')).toBe('/observability-admin?tab=errors');
   for (const path of ['https://example.com', '//example.com', '/\\example.com', '/\r\nLocation: bad', null]) expect(oauthReturnPath(path)).toBe('/');
+});
+
+it('logs allowlisted OAuth reason codes without provider payloads or secrets', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const redirect = vi.fn();
+  try {
+    const error = { name: 'TokenError', status: 400, code: 'invalid_grant', message: 'private auth code', data: 'private access token' };
+    handleOAuthCallbackError(error, {} as any, { redirect } as any, vi.fn());
+    expect(warn).toHaveBeenLastCalledWith('[auth] Google callback failed', { name: 'TokenError', status: 400, code: 'invalid_grant' });
+    handleOAuthCallbackError({ ...error, name: 'private name', status: 'private status', code: 'private code' }, {} as any, { redirect } as any, vi.fn());
+    expect(warn).toHaveBeenLastCalledWith('[auth] Google callback failed', { name: 'OtherError', status: undefined, code: 'unknown' });
+    for (const name of ['UserInfoError', 'GooglePlusAPIError']) {
+      handleOAuthCallbackError({ ...error, name, code: 'redirect_uri_mismatch' }, {} as any, { redirect } as any, vi.fn());
+      expect(warn).toHaveBeenLastCalledWith('[auth] Google callback failed', { name, status: 400, code: 'redirect_uri_mismatch' });
+    }
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private');
+    expect(redirect).toHaveBeenCalledWith('/?auth=failed');
+  } finally { warn.mockRestore(); }
 });

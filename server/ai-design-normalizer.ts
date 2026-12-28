@@ -16,7 +16,7 @@ import { calculateWireSize, calculateInverterDCInput, getACVoltage } from "./wir
  */
 
 export interface DesignRepair {
-  kind: "terminal-remapped" | "wire-dropped" | "gauge-resized" | "orientation" | "property-backfilled";
+  kind: "terminal-remapped" | "wire-dropped" | "gauge-resized" | "orientation" | "property-backfilled" | "polarity-corrected";
   wireId?: string;
   detail: string;
 }
@@ -247,6 +247,17 @@ export function normalizeAIDesign(
       });
     }
 
+    // BatteryProtect/Cyrix GND is a DC control return, not protective earth.
+    // Require a real negative terminal at both ends; leave PE mistakes visible.
+    const controlGround = [
+      [wire.fromComponentId, wire.fromTerminal], [wire.toComponentId, wire.toTerminal],
+    ].some(([id, terminal]) => ['battery-protect', 'cyrix-ct'].includes(byId.get(id!)?.type ?? '') && terminal === 'ground');
+    if (!drop && wire.polarity === 'ground' && controlGround &&
+      terminalsFor.get(wire.fromComponentId)?.some(t => t.id === wire.fromTerminal && t.type === 'negative') &&
+      terminalsFor.get(wire.toComponentId)?.some(t => t.id === wire.toTerminal && t.type === 'negative')) {
+      wire.polarity = 'negative';
+      repairs.push({ kind: 'polarity-corrected', wireId: wire.id, detail: 'DC control GND return: ground -> negative' });
+    }
     if (!drop) wires.push(wire);
   }
 
