@@ -13,6 +13,27 @@ const wire = (
 ): Wire => ({ id, fromComponentId, fromTerminal, toComponentId, toTerminal, polarity, gauge, length } as Wire);
 
 describe('AI design normalizer - terminal repair', () => {
+  it.each([
+    ['battery-protect', false], ['battery-protect', true],
+    ['cyrix-ct', false], ['cyrix-ct', true],
+  ])('uses DC negative for %s GND in either direction (%s)', (type, reverse) => {
+    const components = [comp('bp', type as string), comp('bus', 'busbar-negative')];
+    const saved = reverse
+      ? wire('gnd', 'bus', 'neg-2', 'bp', 'ground', 'ground', '18 AWG', 3)
+      : wire('gnd', 'bp', 'ground', 'bus', 'neg-2', 'ground', '18 AWG', 3);
+    const result = normalizeAIDesign(components, [saved], 12, { existingWires: [saved] });
+    expect(result.wires[0]).toMatchObject({ polarity: 'negative', length: 3, fromTerminal: saved.fromTerminal, toTerminal: saved.toTerminal });
+    expect(result.repairs.some(r => r.kind === 'polarity-corrected')).toBe(true);
+    expect(saved.polarity).toBe('ground');
+  });
+
+  it('does not convert protective earth or a miswired BatteryProtect GND to DC negative', () => {
+    const components = [comp('bp', 'battery-protect'), comp('inv', 'inverter'), comp('bus', 'busbar-negative')];
+    const wires = [wire('pe', 'inv', 'ac-out-ground', 'bus', 'neg-1', 'ground'), wire('bad', 'bp', 'ground', 'inv', 'ac-in-ground', 'ground')];
+    const result = normalizeAIDesign(components, wires, 12);
+    expect(result.wires.map(w => w.polarity)).toEqual(['ground', 'ground']);
+  });
+
   it('remaps an MPPT load terminal on a model without a LOAD output', () => {
     // The regression: the prompt taught the model about load-positive, and it
     // uses it on a 150|60 which has no LOAD output.
